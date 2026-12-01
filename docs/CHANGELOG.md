@@ -6,6 +6,12 @@
 
 ## 最近版本（详细）
 
+- **v0.36.1**（2026-12-01）：**重写注入提示词里的「先查再答」—— 它此前只在"提问"式请求上生效，真实任务不生效**。作者再报「新会话不主动查 wiki」（例：让它导出腾讯云数据，第一步本该先搜既有的连接信息）。
+- **实测（不是推测）**：逐会话解压 `~/.dsh/sessions/**/session.v4.jsonl.zstd` 统计，剔掉 ralph / 定时任务的机器人会话后：首调即 `tiddlywiki_*` 的比例 9–10 月 19% / 31% → 11 月 **4%**。2026-12-01 那个「导出腾讯云服务器上的所有文章清单」会话共 67 次工具调用，**第 38 次**才第一次 `tiddlywiki_search`，且是在**写**笔记那一步；开头两次用的是 DSH 自带的 `session_search`。而 wiki 里正躺着带 `credential` 标签的《腾讯云 x03 生产环境运维手册》。
+- **注入没坏**：该会话 `system/message` 里逐字可查这段文本，`/admin/prompt` 也报 `enabled:true`。坏的是措辞 —— 旧版写的是「**问题**可能已沉淀成笔记（项目背景 / 历史决策 / 之前记过的）→ 先 search」，把触发条件收窄成「答不上来」：导数据 / 连服务器 / 改代码这类"活儿"不是"问题"，模型不认为命中。再加上上下文里还有 skill 目录（含整套 `thcli-*` 腾讯云技能）、AGENTS.md、200+ 工具，一条带"可能"的答题规则抢不到注意力。
+- **改法**：换成无条件的「### 第 0 步：先搜 wiki 再动手」，**点名触发类**（要连服务器 / 数据库 / 云账号、要密钥密码、要动某个项目 / 域名 / 仓库、要接着做"之前那件事"），并写明成本不对称（一次检索很便宜，凭记忆从零试错最贵）。slim 1390 → **1498** 字符，`SLIM_BUDGET` 1470 → 1550。
+- **守门**：`verify-prompt.mjs` 新增「『先搜再动手』是开工规则」用例（无条件措辞 + 三类触发词 + 成本不对称，外加一条**反向**断言：不得退回「问题可能已沉淀成笔记」）；预算上调的理由写进脚本注释。
+
 - **v0.36.0**（2026-11-16）：**跟上 DSH 0.2.2-rc.3，并用上它的新座位：助手消息里的 `tid` / `tiddlywiki` 代码块就地渲染成真 TiddlyWiki**。
 - **新功能**：`conversation.chat.markdown.fence`（0.2.2-rc.3 才有的**按语言**包裹型座位，`kind: hoc`）注册两层（`tid` / `tiddlywiki`；官方已占 `diff`/`math`/`patch`，一个不撞）：回复里贴的 tiddler 从「一堆 `title:` 字段行加原始 wikitext」变成真渲染（链接 / 宏 / 样式都生效），右上角「看源码」切回原文；`tid` 语言先用 `parseTidText()` 剥 frontmatter，标题单独显示。三条硬约束：**流式输出期间不预览**（每个 token 都重渲染 = 请求风暴 + 闪烁，直接还宿主的原始代码块）、**请求中 / 失败 / 空正文一律退回原始代码块**（绝不空白）、渲染仍只走宿主 `/render` 净化管线（铁律 #7）。老宿主（rc.2 之前）没有这个座位 ⇒ `slots.inject` 拿不到声明，什么都不注册，聊天里只见原始代码块。
 - **这次升级的实测结论（rc.1 → rc.3）**：19 条官方升级指南逐条核过，**0 条硬性必改**。座位表 109 → 116（7 个新增、**零删除、零 kind/scope 变化**），官方 `tool.call.toolview` key 58 → 62（`office_render` / `office_recalculate` / `office_convert` + `subagent_fork`），我们那 17 个 `tiddlywiki_*` 一个不撞；`tools` / `systemPrompt.section` / `commands.register` / `skills.register` / `webServer` / `documentPreviews` / `contextMenus` / 客户端 locale 全部照旧；工具出口校验（`validateJsonSchemaValue` + `ToolOutputError`）仍在 `dsh-tools/lib/pipeline.js`（校验实现挪进了哈希命名的 `lib/shared-<hash>.js` 分块，`lib/json-schema.js` 这个路径已经不存在）。`engines.dsh = ">=0.2.1-rc.3 <0.3.0"` 天然覆盖 rc.3，**不抬下限**（新座位全是可选的）。
@@ -54,16 +60,11 @@ v0.33.2 修好注册之后，预览能出图了，但顶部把**所有**字段�
 另把实现名从 `.tid 文件预览` 改成 **「真 TiddlyWiki 渲染」**（en: `Rendered TiddlyWiki`）：宿主在 `candidates.length > 1` 时会画一个实现选择菜单（`rendererId` 按标签页记忆，这是它让"修好了"看起来像"没修好"的原因），名字写清楚用户才能自己切回来。
 守门 `verify-tid-preview` 17 条：新增「17 位戳格式化 / 非 17 位原样」「摘要只单列 title·tags·时间且机械字段进 other」「没有 title/时间时不硬造」三条；i18n 475 → 476 键（`frame.tidMoreFields`）。
 
-- **v0.33.2**（2026-10-26）：**`.tid` 预览仍不生效 —— 这次是"服务还没出现就放弃"**。
-v0.33.1 修好了 `key` 配对，但用户实测仍是纯文本，且 devtools 里 `[class*="dsh-tw-tid"]` 数量为 0（正文组件压根没渲染）。
-根因在插件的**加载顺序**：`documentPreviews` 是另一个插件（宿主的 `dsh-client-ui-sidebar-documentpreview`）用 `ctx.reflect.provide(...)` 提供的，本插件若先加载，`ctx.get(...)` 那一瞬间拿到 `undefined`，v0.32/0.33.0/0.33.1 就**静默 return** 了 —— 界面上看不出差别（宿主用内置纯文本兜底），console 里也一条日志都没有，等于把失败藏起来。
-现在改成**短轮询等它出现**（250ms × 40 ≈ 10s），并给每一步补 `[dsh-tiddlywiki]` 前缀的诊断日志：`ctx.get`/`ctx.slots` 是否存在、第几次尝试注册上元数据、正文是否注册进 keyed 子槽、等不到时的 warn。正文外壳加 `data-dsh-tw-tid` 标记，devtools 里一条 `document.querySelectorAll('[data-dsh-tw-tid]').length` 就能判定我们的组件到底有没有渲染。
-守门同步改判据：不再钉"查一次就返回"，改钉 `setTimeout(attempt, 250)` 的轮询、`getter('documentPreviews')` 的取值形态、以及"服务始终没出现"那条可诊断 warn —— 静默跳过从这一版起是**被测出来的**行为，不再是遗漏。
-
-## 历史版本（一句话，155 条，新的在上）
+## 历史版本（一句话，156 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.33.2 | 2026-10-26 | `.tid` 预览仍不生效的真因是**加载顺序**：抢在 `documentPreviews` 服务出现前 `ctx.get` 只拿到 undefined，改为 250ms×40 短轮询 + 逐步诊断日志 |
 | v0.33.1 | 2026-10-26 | `.tid` 预览真正生效：正文改成按 `key` 注册（写成 `id:` 会静默退化成内置纯文本），priority/title/wrap/pages 四个形状照抄宿主 |
 | v0.33.0 | 2026-10-26 | 客户端文案目录注册进宿主 locale 服务（宿主优先、本地表兜底）；目录仍只有一份 |
 | v0.32.0 | 2026-10-26 | 新增 `.tid`/`.tiddler` 侧栏预览（元数据 + 正文成对注册，正文走 `/render` 净化管道换成真 TW 渲染；绝不白屏） |
