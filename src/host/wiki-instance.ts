@@ -73,6 +73,8 @@ export interface WikiInstanceBase {
     showQuickNoteDock: boolean
     quickNoteMode: 'native' | 'card'
     sidebarLabel: string
+    /** 入口行位置（v0.36.2，`PluginConfigShape['ui']` 是宽松字符串，读时归一）。 */
+    sidebarEntryPosition?: 'top' | 'bottom' | 'hidden'
     showPanelStatus: boolean
     showSyncButton: boolean
     followDshTheme: boolean
@@ -315,11 +317,20 @@ export class WikiInstance {
     const label = typeof ui.sidebarLabel === 'string' && ui.sidebarLabel.trim().length > 0 ? ui.sidebarLabel.trim() : base.ui.sidebarLabel
     const tabLabel = typeof ui.tabLabel === 'string' && ui.tabLabel.trim().length > 0 ? ui.tabLabel.trim() : base.ui.tabLabel
     const quickNoteMode: 'native' | 'card' = ui.quickNoteMode === 'card' ? 'card' : 'native'
+    /**
+     * 入口行位置（v0.36.2）。非法/缺省值一律回落 `top` —— **绝不**回落 `hidden`：
+     * 一个拼错的值不能把入口悄悄删掉。
+     */
+    const sidebarEntryPosition: 'top' | 'bottom' | 'hidden' =
+      ui.sidebarEntryPosition === 'bottom' || ui.sidebarEntryPosition === 'hidden'
+        ? ui.sidebarEntryPosition
+        : 'top'
     return {
       showQuickNote: ui.showQuickNote !== false,
       showQuickNoteDock: ui.showQuickNoteDock !== false,
       quickNoteMode,
       sidebarLabel: label,
+      sidebarEntryPosition,
       showPanelStatus: ui.showPanelStatus !== false,
       showSyncButton: ui.showSyncButton !== false,
       followDshTheme: ui.followDshTheme !== false,

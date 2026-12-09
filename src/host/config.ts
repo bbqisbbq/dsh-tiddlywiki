@@ -98,6 +98,13 @@ export interface PluginConfigShape {
     quickNoteMode?: 'native' | 'card'
     /** 左侧侧边栏 TW 入口的显示名称（默认「TiddlyWiki」，可自定义）。 */
     sidebarLabel?: string
+    /**
+     * 左侧侧边栏入口行的位置（v0.36.2，默认 `top`）：
+     * `top` = 紧跟「新建会话」那行、会话列表之上；`bottom` = 会话列表下方、设置之上；
+     * `hidden` = 不渲染入口行（用右下角「知识库」FAB 或输入框左侧的库选择器）。
+     * 非法值一律按 `top` 处理 —— 拼错不能把入口变没。
+     */
+    sidebarEntryPosition?: 'top' | 'bottom' | 'hidden'
     /** 是否显示 TW 面板右下角的「状态/重载」悬浮按钮（默认 true）。 */
     showPanelStatus?: boolean
     /** 是否在界面右下角显示「同步」悬浮按钮（默认 true）。 */
@@ -243,6 +250,7 @@ const STRING_CONFIG_PATHS = new Set<string>([
   'auth.password', 'auth.username', 'bridge.tag', 'bridge.token', 'bridge.wiki', 'git.branch', 'git.remote',
   'note.tag', 'prompt.extra', 'prompt.mode', 'prompt.override', 'ui.darkPalette',
   'ui.quickNoteMode', 'ui.sendToAgent.endpoint', 'ui.sendToAgent.token', 'ui.sidebarLabel',
+  'ui.sidebarEntryPosition',
   'ui.tabLabel', 'uiLanguage',
 ])
 

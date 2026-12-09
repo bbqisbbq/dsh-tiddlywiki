@@ -26,6 +26,11 @@ export interface UiConfig {
   quickNoteMode: 'native' | 'card'
   /** 左侧侧边栏 TW 入口的显示名称（默认「TiddlyWiki」）。 */
   sidebarLabel: string
+  /**
+   * 左侧侧边栏入口行的位置（v0.36.2，默认 `top`）：`top` = 新建会话下方；`bottom` =
+   * 会话列表下方（设置之上）；`hidden` = 不显示入口行。
+   */
+  sidebarEntryPosition: 'top' | 'bottom' | 'hidden'
   /** 会话顶部「知识库」Tab 的显示名称（默认「知识库」）。 */
   tabLabel: string
   /** 是否在会话顶部显示「知识库」Tab（会话相关 wiki 汇总，默认 true）。 */
@@ -44,7 +49,7 @@ const FALLBACK: UiConfig = {
   // `tabLabel` is filled lazily by `fetchUiConfig()`: a module-load-time
   // `t()` freezes the language that happened to be active when the bundle
   // loaded, so a later `setLang('en')` + failed /status reverted to Chinese.
-  showQuickNoteDock: true, quickNoteMode: 'native', sidebarLabel: 'TiddlyWiki', tabLabel: '',
+  showQuickNoteDock: true, quickNoteMode: 'native', sidebarLabel: 'TiddlyWiki', sidebarEntryPosition: 'top', tabLabel: '',
   showSessionTab: true, showRightbarTab: true, showQuickNote: true, showPanelStatus: true, showSyncButton: true,
 }
 
@@ -99,6 +104,9 @@ export function fetchUiConfig(): Promise<UiConfig> {
       sidebarLabel: typeof ui.sidebarLabel === 'string' && ui.sidebarLabel.trim().length > 0
         ? ui.sidebarLabel.trim()
         : 'TiddlyWiki',
+      sidebarEntryPosition: ui.sidebarEntryPosition === 'bottom' || ui.sidebarEntryPosition === 'hidden'
+        ? ui.sidebarEntryPosition
+        : 'top',
       tabLabel: typeof ui.tabLabel === 'string' && ui.tabLabel.trim().length > 0
         ? ui.tabLabel.trim()
         : t('frame.tabLabelDefault'),

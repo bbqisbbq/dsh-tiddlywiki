@@ -256,6 +256,16 @@ export function renderConfigSection(body: HTMLElement, config: Record<string, un
   } else {
     textField('ui.sidebarLabel', t('config.ui.sidebarLabel'), typeof ui.sidebarLabel === 'string' && ui.sidebarLabel.trim().length > 0 ? ui.sidebarLabel.trim() : 'TiddlyWiki')
   }
+  // 入口行**位置**（v0.36.2）与显示名不同：它管的是「行放在侧边栏哪一段」，多库下同样
+  // 有效（每个库各占一行，位置一致），所以**两个模式都渲染**。
+  const entryPosition = ui.sidebarEntryPosition === 'bottom' || ui.sidebarEntryPosition === 'hidden'
+    ? ui.sidebarEntryPosition
+    : 'top'
+  selectField('ui.sidebarEntryPosition', t('config.ui.sidebarEntryPosition'), entryPosition, [
+    { value: 'top', label: t('config.ui.sidebarEntryPositionTop') },
+    { value: 'bottom', label: t('config.ui.sidebarEntryPositionBottom') },
+    { value: 'hidden', label: t('config.ui.sidebarEntryPositionHidden') },
+  ])
   checkField('ui.showPanelStatus', t('config.ui.showPanelStatus'), ui.showPanelStatus !== false)
   checkField('ui.showSyncButton', t('config.ui.showSyncButton'), ui.showSyncButton !== false)
   checkField('ui.followDshTheme', t('config.ui.followDshTheme'), ui.followDshTheme !== false)

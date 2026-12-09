@@ -73,6 +73,8 @@ export interface StatusPayload {
     showQuickNoteDock?: boolean
     quickNoteMode?: 'native' | 'card'
     sidebarLabel?: string
+    /** 入口行位置（v0.36.2）：top=新建会话下方；bottom=会话列表下方；hidden=不显示。 */
+    sidebarEntryPosition?: 'top' | 'bottom' | 'hidden'
     showPanelStatus?: boolean
     showSyncButton?: boolean
     followDshTheme?: boolean

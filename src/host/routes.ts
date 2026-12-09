@@ -110,6 +110,11 @@ export interface UiDefaultsPublic {
   quickNoteMode: 'native' | 'card'
   /** 左侧侧边栏 TW 入口的显示名称。 */
   sidebarLabel: string
+  /**
+   * 左侧侧边栏入口行的位置（v0.36.2）：`top` = 新建会话下方（默认）；`bottom` =
+   * 会话列表下方、设置之上；`hidden` = 不显示入口行。
+   */
+  sidebarEntryPosition: 'top' | 'bottom' | 'hidden'
   showPanelStatus: boolean
   showSyncButton: boolean
   /** 嵌入式 TW 是否跟随 DSH 深浅主题（false 时客户端停止 palette 同步）。 */

@@ -52,6 +52,27 @@ export function resolveEntryClick(input: {
 /** Family entries from sibling plugins, kept in a stable relative order. */
 const FAMILY_SELECTOR = '[data-dsh-tw-entry], [data-dsh-atb-entry], [data-dsh-taskboard-entry], [data-dsh-ssh-entry]'
 
+/**
+ * 入口行在侧边栏里的位置（`ui.sidebarEntryPosition`，v0.36.2）。
+ *
+ * - `top`（默认）：紧跟「新建会话」那一行，会话列表之上 —— 历史位置；
+ * - `bottom`：会话列表下方、侧边栏 foot（账户/设置行）之上；
+ * - `hidden`：不渲染入口（用右下角「知识库」FAB 或输入框左侧的库选择器）。
+ */
+export type EntryPlacement = 'top' | 'bottom' | 'hidden'
+
+/**
+ * Normalise the configured placement.
+ *
+ * WHY (v0.36.2): the value comes from a tiddler the user can hand-edit and from
+ * an older host that has no such field at all. Anything unrecognised must fall
+ * back to `top` — i.e. the spot the entry has always had — never to `hidden`,
+ * which would make a typo silently delete the entry.
+ */
+export function normalizePlacement(raw: string | undefined): EntryPlacement {
+  return raw === 'bottom' || raw === 'hidden' ? raw : 'top'
+}
+
 /** Find the sidebar shell root element, or undefined while not yet mounted. */
 function sidebarRoot(): HTMLElement | undefined {
   const column = document.querySelector<HTMLElement>(
@@ -135,24 +156,74 @@ function createEntry(
   return { entry, labelEl, iconEl }
 }
 
-/** Re-insert the entry before the whole family block (stable ordering). */
-function placeEntry(root: HTMLElement, entry: HTMLButtonElement): boolean {
-  try {
-    const button = newSessionButton(root)
-    if (button === undefined) return false
-    if (entry.parentElement !== root) {
-      const row = button.closest('[class*="logoRow"]')
-      const base = (row !== null && row.parentElement === root) ? row : button
-      const family = Array.from(root.children).filter(
-        (el): el is HTMLElement => el instanceof HTMLElement && el.matches(FAMILY_SELECTOR),
-      )
-      // `base` may be a DEEP descendant (newSessionButton queries any depth):
-      // insertBefore throws NotFoundError when the anchor is not a child of
-      // root, so only a real root child may serve as the anchor.
-      let anchor: Element | null = family.length > 0 ? (family[0] ?? null) : base.nextElementSibling
-      if (anchor !== null && anchor.parentElement !== root) anchor = null
-      root.insertBefore(entry, anchor)
+/** The direct child of `root` that contains `node` (undefined when it is not inside root). */
+function rootChildContaining(root: HTMLElement, node: Element | null | undefined): HTMLElement | undefined {
+  let current: Element | null = node ?? null
+  while (current !== null && current.parentElement !== null) {
+    if (current.parentElement === root) return current as HTMLElement
+    current = current.parentElement
+  }
+  return undefined
+}
+
+/**
+ * The element our rows must be inserted BEFORE (`null` = append at the end).
+ *
+ * WHY this exists (v0.36.2, 作者 2026-12-09 报障「左侧入口怎么跑到了左侧下面」):
+ * the old rule was `button.nextElementSibling` where `button` is the New Session
+ * button. DSH 0.2.2-rc.5 wraps that button in `.newSessionRow`
+ * (`logoRow` → `newSessionRow` → `scrollRegion` → `footArea`), so its
+ * `nextElementSibling` is **null** and `insertBefore(entry, null)` appended the
+ * rows to the very END of the sidebar column — below the account/settings foot.
+ * Nothing failed loudly; the entries simply moved to the bottom.
+ *
+ * So: resolve the ROOT CHILD that holds the button (never the button itself),
+ * then take its next sibling — which is the session-list region.
+ */
+export function placementAnchor(root: HTMLElement, placement: EntryPlacement): Element | null {
+  if (placement === 'bottom') {
+    // 侧边栏 foot（`sidebar.settings` 的账户/设置行 + `sidebar.footer.action`）是最后一个
+    // 直接子元素。从末尾往前找**第一个不是入口行**的子元素，把行插在它前面 —— 反复放置
+    // 也不会漂（我们的行本来就在它前面）。
+    for (let i = root.children.length - 1; i >= 0; i -= 1) {
+      const child = root.children[i]
+      if (child instanceof HTMLElement && !child.matches(FAMILY_SELECTOR)) return child
     }
+    return null
+  }
+  const button = newSessionButton(root)
+  const sessionRow = rootChildContaining(root, button)
+    ?? rootChildContaining(root, root.querySelector<HTMLElement>('[class*="logoRow"]'))
+  // 跳过同族的入口行：它们和我们同住一个位置，不能拿它们当锚点（否则每轮都会重排）。
+  let sibling: Element | null = sessionRow?.nextElementSibling ?? null
+  while (sibling !== null && sibling instanceof HTMLElement && sibling.matches(FAMILY_SELECTOR)) {
+    sibling = sibling.nextElementSibling
+  }
+  return sibling
+}
+
+/** True when `entry` already sits in its zone (only entry rows may stand between it and the anchor). */
+function inZone(root: HTMLElement, entry: HTMLButtonElement, anchor: Element | null): boolean {
+  if (entry.parentElement !== root) return false
+  let node: Element | null = entry.nextElementSibling
+  while (node !== null && node !== anchor) {
+    if (!(node instanceof HTMLElement) || !node.matches(FAMILY_SELECTOR)) return false
+    node = node.nextElementSibling
+  }
+  return node === anchor
+}
+
+/**
+ * Put one row in its zone. Idempotent: a row already in place is left untouched,
+ * so the mutation observer never reshuffles the rows (each pass would otherwise
+ * move a row past its own siblings).
+ */
+function placeEntry(root: HTMLElement, entry: HTMLButtonElement, placement: EntryPlacement): boolean {
+  try {
+    const anchor = placementAnchor(root, placement)
+    if (inZone(root, entry, anchor)) return true
+    // insertBefore 对已在树里的节点是"移动"，所以换位置不需要先 remove()。
+    root.insertBefore(entry, anchor)
     return true
   } catch (error) {
     // DOM 挂载问题只记日志、永不 throw（插件约定）。
@@ -195,6 +266,16 @@ export function mountSidebarEntry(state: PanelState): () => void {
   const { entry, labelEl, iconEl } = createEntry(entryHooks, 'TiddlyWiki')
   rows.set('', { entry, labelEl, iconEl })
   let disposed = false
+  /** 入口行放哪儿（`ui.sidebarEntryPosition`，v0.36.2）；默认 = 历史位置。 */
+  let placement: EntryPlacement = 'top'
+  /**
+   * 配置读回来之前**不插入**行（v0.36.2）。
+   *
+   * WHY：`/status` 往返实测 300–400ms（host 每次要跑 git），而 `hidden` 的用户必须
+   * 先看到行、再消失 —— 那就是一次闪。所有插入都走 `tryPlace()`，所以这里一个闸门
+   * 就够：`applyPlacement()` 读到配置后才开闸并立即放置一次。
+   */
+  let placementReady = false
   /**
    * 自定义显示名：/status 返回 ui.sidebarLabel（设置页「侧边栏入口显示名称」）。
    * 挂载时读一次，并在设置页保存后（invalidateUiConfig 会通知订阅者）重读——
@@ -208,7 +289,23 @@ export function mountSidebarEntry(state: PanelState): () => void {
     entry.setAttribute('aria-label', cfg.sidebarLabel)
   }
   void applyLabel()
-  const unsubscribeLabel = subscribeUiConfig(() => { void applyLabel() })
+  /**
+   * 入口位置（v0.36.2，`ui.sidebarEntryPosition`）：保存设置后即时生效，不用刷新整页 ——
+   * `invalidateUiConfig()` 会通知这里的订阅者重读并重新放置。
+   */
+  const applyPlacement = async (): Promise<void> => {
+    const cfg = await fetchUiConfig()
+    if (disposed) return
+    const next = normalizePlacement(cfg.sidebarEntryPosition)
+    const changed = next !== placement
+    placement = next
+    // 读到配置之后才允许插入（见 `placementReady`）。
+    placementReady = true
+    if (!changed && placed) return
+    placed = false
+    tryPlace()
+  }
+  const unsubscribeLabel = subscribeUiConfig(() => { void applyLabel(); void applyPlacement() })
 
   /**
    * 多库：给**每个在运行**的库挂一个入口行（v0.28.2，作者要求"有多少个 wiki 启动了就按
@@ -316,6 +413,17 @@ export function mountSidebarEntry(state: PanelState): () => void {
     [...rows.values()].map((r) => r.entry).filter((el) => !el.hidden)
 
   const tryPlace = (): void => {
+    // 配置还没读回来（`applyPlacement` 开闸）——此刻放行会先画出来再挪走。
+    if (!placementReady) return
+    // `hidden`：把行摘掉并**停掉自愈**（否则 MutationObserver 立刻又塞回去）。
+    // 停在 placed=false：等配置改回 top/bottom 时 applyPlacement 会重新跑放置。
+    if (placement === 'hidden') {
+      for (const el of activeRows()) el.remove()
+      rootObserver.disconnect()
+      stopRetry()
+      placed = false
+      return
+    }
     if (root !== undefined && !root.isConnected) {
       rootObserver.disconnect()
       root = undefined
@@ -335,7 +443,7 @@ export function mountSidebarEntry(state: PanelState): () => void {
     // 逐行放置：多库时每一行都要插进侧边栏（顺序按 rows 的插入序）。
     let any = false
     for (const el of activeRows()) {
-      if (placeEntry(root, el)) any = true
+      if (placeEntry(root, el, placement)) any = true
     }
     placed = any
     if (placed) {
@@ -358,7 +466,7 @@ export function mountSidebarEntry(state: PanelState): () => void {
       return
     }
     for (const el of activeRows()) {
-      if (!root.contains(el)) placeEntry(root, el)
+      if (!root.contains(el)) placeEntry(root, el, placement)
     }
   })
 
@@ -393,7 +501,8 @@ export function mountSidebarEntry(state: PanelState): () => void {
   const unsubscribe = state.subscribe(syncActive)
   const unsubscribeRowFocus = subscribeFocusWiki(syncActive)
   syncActive()
-  tryPlace()
+  // 首次放置由 `applyPlacement()` 在读到位置配置之后触发（这里的调用在开闸前是空操作）。
+  void applyPlacement()
 
   return () => {
     disposed = true

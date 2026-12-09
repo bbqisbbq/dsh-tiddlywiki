@@ -6,6 +6,14 @@
 
 ## 最近版本（详细）
 
+- **v0.36.2**（2026-12-09）：**修侧边栏入口「跑到左边最下面」，并新增 `ui.sidebarEntryPosition` 让你自己选位置**（作者报障）。
+- **症状**：左侧三个库的入口行（书籍 / 个人 / 工作）掉到了侧边栏**末尾**——账户/设置行的下面，看着像被塞进了底部区域。
+- **根因（结构性，不是样式）**：入口行是 DOM 注入，锚点算的是「新建会话按钮的 `nextElementSibling`」。DSH **0.2.2-rc.5** 把该按钮包进了 `.newSessionRow`（列结构变成 `logoRow → newSessionRow → scrollRegion → footArea`），于是按钮的 `nextElementSibling` **恒为 null**，`insertBefore(entry, null)` 就是「追加到列末尾」。整条路径没有异常、没有日志，界面只是安静地挪了位置。
+- **改法**：锚点改成「**包含该按钮的根列直接子元素**」的 `nextElementSibling`（= 会话列表区），并跳过同族入口行（否则自愈轮次会拿我们的行当锚点、每轮重排一次）；没有新建会话按钮时退回 `logoRow` 之后。放置改为幂等：已在正确位置就一个 DOM 都不动。
+- **新配置 `ui.sidebarEntryPosition`**（设置页「侧边栏入口位置」三档）：`top` = 紧跟「新建会话」、会话列表之上（**默认，历史位置**）；`bottom` = 会话列表下方、设置之上；`hidden` = 不显示入口行（改用右下角「知识库」按钮或输入框左侧的库选择器）。保存后即时生效，不用刷页。**非法值一律按 `top`**——拼错不能把入口变没。
+- **顺带修掉的闪烁**：位置配置读回来之前**不插入**行（`/status` 往返实测 300–400ms），否则选 `hidden` 的人会先看到行闪一下再消失。
+- **守门**：新增 `scripts/verify-sidebar-placement.mjs`（进 `verify:unit`，10 条：rc.5 结构下锚点不得塌成 null、老结构（按钮是直接子元素）同样落到会话列表前、无按钮时退回 logoRow、同族行不当锚点、bottom 锚点=foot 且不漂、值归一化永不回落 hidden、放置必须走 `placementAnchor()`（反向断言 `button.nextElementSibling` / `base.nextElementSibling` 不许回来，源码先剥注释，否则注释自己会满足断言）、hidden 短路排在放置之前、挂载先读配置、设置页三档 + i18n 键齐备）。
+
 - **v0.36.1**（2026-12-01）：**重写注入提示词里的「先查再答」—— 它此前只在"提问"式请求上生效，真实任务不生效**。作者再报「新会话不主动查 wiki」（例：让它导出腾讯云数据，第一步本该先搜既有的连接信息）。
 - **实测（不是推测）**：逐会话解压 `~/.dsh/sessions/**/session.v4.jsonl.zstd` 统计，剔掉 ralph / 定时任务的机器人会话后：首调即 `tiddlywiki_*` 的比例 9–10 月 19% / 31% → 11 月 **4%**。2026-12-01 那个「导出腾讯云服务器上的所有文章清单」会话共 67 次工具调用，**第 38 次**才第一次 `tiddlywiki_search`，且是在**写**笔记那一步；开头两次用的是 DSH 自带的 `session_search`。而 wiki 里正躺着带 `credential` 标签的《腾讯云 x03 生产环境运维手册》。
 - **注入没坏**：该会话 `system/message` 里逐字可查这段文本，`/admin/prompt` 也报 `enabled:true`。坏的是措辞 —— 旧版写的是「**问题**可能已沉淀成笔记（项目背景 / 历史决策 / 之前记过的）→ 先 search」，把触发条件收窄成「答不上来」：导数据 / 连服务器 / 改代码这类"活儿"不是"问题"，模型不认为命中。再加上上下文里还有 skill 目录（含整套 `thcli-*` 腾讯云技能）、AGENTS.md、200+ 工具，一条带"可能"的答题规则抢不到注意力。
@@ -54,16 +62,11 @@
 - **死代码 / 无效逻辑**：`delete` 的 `permanent: true` 逃生通道写在 `canTrash` 之前（文案指的路永远走不通）、trash list 的 `slice(-limit).reverse()` 把「字母序副本 + 时间序索引」混当「最新在前」、`empty` 在从没有索引的库上凭空建索引、`listTrashbin` 单条读取失败会掀掉整张列表、`库目录 === 仓库根` 的库在「diff 未知 ⇒ 保守重启」里被漏掉、`isPlausibleTitle` 放行 `[`、7 处被 `\t` 吃字/粘行的注释；`tiddlywiki_status`（不存在的工具名）又一次出现在错误文案里。
 - **文档**：`docs/CHANGELOG.md` 从 292 KB 压到 ~32 KB —— 最近 8 条保持详细，其余 150 条压成一句话表（演进细节交给 git log / GitHub Releases）。
 
-- **v0.33.3**（2026-10-26）：**`.tid` 预览的第一眼改成看内容，而不是看元数据**。
-v0.33.2 修好注册之后，预览能出图了，但顶部把**所有**字段原样铺开：`created`/`modified` 是 17 位 UTC 戳（`20260920070533227`），`revision`/`workspace`/`ws/<项目>`/`agent-written` 这类机械字段也一字不落地占版面 —— 打开一个笔记，前两屏全是元数据。
-现在新增纯函数 `summarizeTid()`（`src/client/tid-parse.ts`）：单列 `title` / `tags` / 时间，时间戳按 `YYYY-MM-DD HH:mm` 格式化（不是 17 位数字就**原样返回**，不装作看懂了）；`ws/*` 与 `agent-written` 不再占标签位，但会在「另外 N 个字段」那行留一个 `tags(hidden)=…` 的影子 —— **折叠不等于丢弃**。
-另把实现名从 `.tid 文件预览` 改成 **「真 TiddlyWiki 渲染」**（en: `Rendered TiddlyWiki`）：宿主在 `candidates.length > 1` 时会画一个实现选择菜单（`rendererId` 按标签页记忆，这是它让"修好了"看起来像"没修好"的原因），名字写清楚用户才能自己切回来。
-守门 `verify-tid-preview` 17 条：新增「17 位戳格式化 / 非 17 位原样」「摘要只单列 title·tags·时间且机械字段进 other」「没有 title/时间时不硬造」三条；i18n 475 → 476 键（`frame.tidMoreFields`）。
-
-## 历史版本（一句话，156 条，新的在上）
+## 历史版本（一句话，157 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.33.3 | 2026-10-26 | `.tid` 预览改为先看内容：新增 `summarizeTid()` 只单列 title/tags/时间，机械字段折进「另外 N 个字段」；实现名改成「真 TiddlyWiki 渲染」以便在宿主的实现选择菜单里认出来 |
 | v0.33.2 | 2026-10-26 | `.tid` 预览仍不生效的真因是**加载顺序**：抢在 `documentPreviews` 服务出现前 `ctx.get` 只拿到 undefined，改为 250ms×40 短轮询 + 逐步诊断日志 |
 | v0.33.1 | 2026-10-26 | `.tid` 预览真正生效：正文改成按 `key` 注册（写成 `id:` 会静默退化成内置纯文本），priority/title/wrap/pages 四个形状照抄宿主 |
 | v0.33.0 | 2026-10-26 | 客户端文案目录注册进宿主 locale 服务（宿主优先、本地表兜底）；目录仍只有一份 |
