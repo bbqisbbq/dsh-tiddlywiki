@@ -28,7 +28,7 @@
  */
 import { t } from './i18n.ts'
 import { createHashNavigator } from './tw-frame-hash.ts'
-import { resolveTwUrl, twProxyFor } from './endpoints.ts'
+import { directTwUrlFor, resolveTwUrl, twProxyFor } from './endpoints.ts'
 import { fetchStatus, type StatusPayload } from './status-cache.ts'
 import { getFocusWiki, subscribeFocusWiki } from './wiki-focus.ts'
 import { attachThemeSync, setThemeSyncConfig } from './theme-sync.ts'
@@ -350,14 +350,14 @@ export function createTwFrameSurface(skin: TwFrameSkin, hooks: TwFrameHooks = {}
       // matter which host/domain the user reached DSH on. Fall back to the
       // legacy loopback `url` for older servers that do not send twProxy.
       if (typeof payload.twProxy === 'string') {
-        // resolveTwUrl prefers the host's ABSOLUTE loopback base when THIS page
-        // is not on http(s) (the DSH desktop app's `dsh-app:` renderer), because
-        // TW refuses to load its sync adaptor anywhere else — see resolveTwUrl.
+        // resolveTwUrl falls back to the wiki's OWN loopback origin when THIS page
+        // is not on http(s) (the DSH desktop app's `dsh-app:` renderer): that is
+        // both fence-free and an http document, so TW keeps its sync adaptor.
         // WHICH knowledge base (v0.28.0): the focused one in multi mode, else the
         // bare path (= the default wiki, exactly as before).
         const wiki = hooks.wikiId?.()
-        const bases = twProxyFor(payload.mode, wiki, payload.twProxy, payload.twProxyAbsolute)
-        showFrame(resolveTwUrl(bases.relative, bases.absolute), wiki, wiki === undefined ? undefined : wikiLabel(wiki))
+        const bases = twProxyFor(payload.mode, wiki, payload.twProxy)
+        showFrame(resolveTwUrl(bases.relative, directTwUrlFor(payload, wiki)), wiki, wiki === undefined ? undefined : wikiLabel(wiki))
       } else if (typeof payload.url === 'string') {
         const wiki = hooks.wikiId?.()
         showFrame(payload.url, wiki, wiki === undefined ? undefined : wikiLabel(wiki))
@@ -419,8 +419,8 @@ export function createTwFrameSurface(skin: TwFrameSkin, hooks: TwFrameHooks = {}
     const wiki = hooks.wikiId?.()
     const label = wiki === undefined ? undefined : wikiLabel(wiki)
     if (typeof payload.twProxy === 'string') {
-      const bases = twProxyFor(payload.mode, wiki, payload.twProxy, payload.twProxyAbsolute)
-      showFrame(resolveTwUrl(bases.relative, bases.absolute), wiki, label)
+      const bases = twProxyFor(payload.mode, wiki, payload.twProxy)
+      showFrame(resolveTwUrl(bases.relative, directTwUrlFor(payload, wiki)), wiki, label)
     } else if (typeof payload.url === 'string') {
       showFrame(payload.url, wiki, label)
     }

@@ -21,7 +21,6 @@ export interface SessionSummaryRouteDeps {
   getClient: (req: IncomingMessage) => TiddlyWebClient | undefined
   getSessionQuery: () => SessionQueryFace | undefined
   twProxyPath: string
-  twProxyAbsoluteBase: (req: IncomingMessage) => string | undefined
 }
 
 /** Build the `/session/summary` handler around the dep subset it actually uses. */
@@ -114,7 +113,7 @@ export function createSessionSummaryHandler(
       for (const [id, entry] of summaryInFlight) {
         if (Date.now() - entry.at >= SUMMARY_REUSE_MS) summaryInFlight.delete(id)
       }
-      json(res, { ok: true, ...result, twUrl: deps.twProxyPath, twUrlAbsolute: deps.twProxyAbsoluteBase(req) })
+      json(res, { ok: true, ...result, twUrl: deps.twProxyPath })
     } catch (err) {
       json(res, { ok: false, error: err instanceof Error ? err.message : String(err) }, errorStatus(err))
     }

@@ -819,13 +819,12 @@ try {
   const exactRes = await fetch(`${miniBase}/dsh-tiddlywiki/status`)
   const exactJson = await exactRes.json()
   assert(exactRes.status === 200 && exactJson.twProxy === TW_PROXY_PATH, 'exact /status route wins and reports the same-origin twProxy path')
-  // v0.26.7: the absolute twin is derived from the request's Host header — the
-  // DSH desktop app (`dsh-app:` renderer, i.e. NOT http(s)) needs it so the
-  // embedded TW runs on a real HTTP origin where its TiddlyWeb sync adaptor
-  // loads at all (without it: no syncer → read-only stylesheet hides 添加条目 /
-  // 编辑 …, and edits cannot be saved).
-  const expectedAbsolute = `http://${new URL(miniBase).host}${TW_PROXY_PATH}`
-  assert(exactJson.twProxyAbsolute === expectedAbsolute, `/status reports the absolute loopback twin (got ${JSON.stringify(exactJson.twProxyAbsolute)}, want ${expectedAbsolute})`)
+  // v0.36.8: the desktop no longer borrows the HOST's HTTP base (DSH 0.3 answers
+  // 403 to cross-site requests from `dsh-app://app`); it frames the wiki's own
+  // loopback origin instead, which the status payload reports as `url`. The old
+  // absolute twin must not come back.
+  assert(!('twProxyAbsolute' in exactJson), '/status must not carry the retired twProxyAbsolute field')
+  assert(typeof exactJson.url === 'string' || exactJson.url === undefined, '/status `url` is the wiki child origin (absent while stopped)')
   await new Promise((resolveP) => mini.close(resolveP))
 
   disposeRoutes()

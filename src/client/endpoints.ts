@@ -58,30 +58,45 @@ export const ADMIN_WIKIS_ENDPOINT = `${ROUTE_PREFIX}/admin/wikis`
 export const SESSION_WIKI_ENDPOINT = `${ROUTE_PREFIX}/session/wiki`
 
 /**
- * Resolve a TW proxy URL for THIS document (v0.26.7).
+ * Resolve the TW editor URL for THIS document (v0.36.8).
  *
- * On an http(s) page the relative proxy path is right — it keeps working behind
- * whatever host/domain/HTTPS the user reached DSH on. But TiddlyWiki's own
- * TiddlyWeb sync adaptor only loads when the DOCUMENT's protocol starts with
- * `http` (`plugins/tiddlywiki/tiddlyweb/tiddlywebadaptor.js`:
- * `if($tw.browser && document.location.protocol.substr(0,4) === "http")`), and
- * the DSH **desktop** app serves its renderer from the custom `dsh-app:`
- * scheme: framed from there the wiki had no sync adaptor at all, so
- * `$:/status/IsReadOnly` was never written, TW's read-only stylesheet (which
- * treats a missing status as read-only) hid 添加条目 / 编辑 / 导入 … and no edit
- * could be saved.
+ * `http(s)` pages keep the **relative** proxy path (`/dsh-tiddlywiki/tw/<id>/`):
+ * same origin, authenticated, behind whatever host/domain/HTTPS the user
+ * reached DSH on.
  *
- * `absolute` is the host's own loopback HTTP base (`twProxyAbsolute` /
- * `twUrlAbsolute`, built from the port it actually listens on); it is used only
- * when this page is NOT on http(s), i.e. exactly the desktop case, so an
- * http(s) embedder is never sent to a different origin than its own.
+ * The DSH **desktop** app serves its renderer from the custom `dsh-app:` scheme,
+ * where TWO host rules bite at once, and neither is negotiable from a plugin:
+ *
+ *   1. `dsh-client-connection`'s request-trust fence rejects any request whose
+ *      `Sec-Fetch-Site` is `cross-site` — even for routes declared
+ *      `auth: 'anonymous'` — so an iframe to the Host's own HTTP origin answers
+ *      `403 forbidden`;
+ *   2. TiddlyWiki's TiddlyWeb sync adaptor only loads on a document whose
+ *      protocol starts with `http` (`tiddlywebadaptor.js`), so framing the page
+ *      from `dsh-app:` leaves the wiki read-only (the v0.26.6 bug).
+ *
+ * `direct` — the knowledge base's OWN loopback origin (`status.url` /
+ * `wikis[].url`, i.e. the TW child process, not the DSH Host) — satisfies both:
+ * another server (no fence) and an `http` document (sync adaptor loads, and TW's
+ * REST calls are same-origin with it). The Host never forwards it, so no origin
+ * decision is made at all.
  */
-export function resolveTwUrl(relative: string, absolute?: string): string {
+export function resolveTwUrl(relative: string, direct?: string): string {
   const protocol = typeof location === 'undefined' ? '' : location.protocol
-  const origin = typeof location === 'undefined' ? undefined : location.origin
   const notHttp = protocol !== 'http:' && protocol !== 'https:'
-  if (notHttp && typeof absolute === 'string' && absolute.length > 0) return absolute
-  return new URL(relative, origin).href
+  if (notHttp && typeof direct === 'string' && direct.length > 0) return direct
+  return new URL(relative, typeof location === 'undefined' ? undefined : location.origin).href
+}
+
+/** The direct TW origin a status-like payload reports for `wikiId` (v0.36.8). */
+export function directTwUrlFor(
+  payload: { url?: string; wikis?: Array<{ id: string; url?: string }> },
+  wikiId?: string,
+): string | undefined {
+  if (typeof wikiId === 'string' && wikiId.length > 0) {
+    return payload.wikis?.find((entry) => entry.id === wikiId)?.url
+  }
+  return payload.url
 }
 
 /**
@@ -101,16 +116,11 @@ export function twProxyFor(
   mode: string | undefined,
   wikiId: string | undefined,
   relative: string,
-  absolute?: string,
-): { relative: string; absolute?: string } {
+): { relative: string } {
   if (mode !== 'multi' || typeof wikiId !== 'string' || wikiId.length === 0) {
-    return { relative, ...(absolute !== undefined ? { absolute } : {}) }
+    return { relative }
   }
-  const suffix = `${encodeURIComponent(wikiId)}/`
-  return {
-    relative: `${relative}${suffix}`,
-    ...(absolute !== undefined ? { absolute: `${absolute}${suffix}` } : {}),
-  }
+  return { relative: `${relative}${encodeURIComponent(wikiId)}/` }
 }
 
 /**
@@ -164,4 +174,3 @@ export function describeSyncResult(
   }
   return { ok: true, message: `${payload.message ?? 'OK'}${detail}` }
 }
-

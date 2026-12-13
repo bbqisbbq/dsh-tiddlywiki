@@ -6,6 +6,12 @@
 
 ## 最近版本（详细）
 
+- **v0.36.8**（2026-12-14）：**桌面端知识库面板的「一劳永逸」修法 —— 内嵌的 TW 改指向该库 TW 子进程自己的回环 origin，并把整套「绝对孪生」旧机制删干净**。
+- **为什么 0.36.7 不够**：0.36.7 让插件路由声明 `auth: 'anonymous'`，无凭据请求确实 200 了，但桌面壳的页面源是 `dsh-app://app`，而 `dsh-client-connection` 的请求信任围栏（`api-request-trust.ts`）**在凭据之前**就按 `Origin` / `Sec-Fetch-Site` 判定，**连匿名路由也回 403 `forbidden`**（实测：`Origin: dsh-app://app` → 403；同源 Origin → 200）。同时 TiddlyWiki 的 `tiddlywebadaptor.js` 只在 `http(s)` 文档里注册同步适配器 —— 于是"指向宿主代理"必被围栏拦、"指向 dsh-app: 自身"必只读，两头都堵。
+- **修法**：桌面端（页面非 http(s)）把 iframe 指向 **该库 TW 子进程自己的回环 origin**（`status.url` / 新增的 `wikis[].url`）：那是另一个服务器、宿主不参与（无围栏），文档协议是 http（同步适配器正常加载），TW 的 REST 与文档同源。http(s) 页面照旧用相对代理路径（同源、带鉴权、过 `isBlockedProxyTitle` 等守卫）。
+- **清理（同时进行的去腐）**：删除 `absoluteHostBase()`、`twProxyAbsolute`、`twUrlAbsolute`、`twProxyAbsoluteBase` 这整套 v0.26.7 的「绝对孪生」——它是为绕开旧限制而生，现在既不必要也不可能工作。服务端少一个 URL 构造器与两处响应字段，客户端少一个 status 字段与三处取参。
+- **守门**：`verify-tw-origin.mjs` 整体重写为「TW 嵌入地址」守门（5 条行为级：http 页面用相对、桌面用直接 origin、未运行退回相对、`directTwUrlFor` 名册择取、`twProxyFor` 后缀规则；3 条源码级：**反向断言**旧孪生不许回来（先剥注释）、`/status` 名册带 `url` 且 `/edit` 回 `twDirect`、`tw-frame` 两处 iframe 都经 `directTwUrlFor`）。`verify-frame-surface` / `verify-wiki-focus` / `selftest` 同步改判断依据。
+
 - **v0.36.7**（2026-12-13）：**修「升级到 DSH 0.3.0-rc.1 后知识库面板打不开」——插件路由在 0.3.0 上默认要鉴权，浏览器拿不到 Peer 就被 403**（面板正中显示的就是宿主回的 `forbidden`）。
 - **根因**：`dsh-host-webserver` 0.3.0 的 `WebRoute.auth` 文档写得很直白：「**Defaults to required**」，`authPolicy()` 里也是 `auth ?? 'required'`。宿主自己的页面走带 Peer 的连接所以一切正常；而**插件注册的路由**没声明策略时，就从 0.2.x 的"匿名可读"悄悄变成"必须有 Peer/凭据"——面板里的 iframe（`/dsh-tiddlywiki/tw/`）和普通 `fetch` 都没有 Peer ⇒ 网页服务器直接 `res.statusCode = 403; res.end('forbidden')`。整条链路没有异常、没有日志，只有那三个字母。
 - **改法**：新增 `anonymousRoutes(ws)`（`src/host/routes.ts`），在 `index.ts` 里把 webserver **包一层**再交给路由装配：0.3.0+ 的宿主（用 `'protocol' in ws` 探测，鉴权插件读的就是它）每条路由都补 `auth: 'anonymous'`，0.2.x 老宿主原样返回、不塞未知属性。**这与 0.2.x 的行为完全对齐**（那时压根没有宿主鉴权），而我们的写路径本来就有自己的同源 / `x-requested-with` 守卫（`rejectCrossSiteWrite`）。
@@ -57,16 +63,11 @@
 - **改法**：换成无条件的「### 第 0 步：先搜 wiki 再动手」，**点名触发类**（要连服务器 / 数据库 / 云账号、要密钥密码、要动某个项目 / 域名 / 仓库、要接着做"之前那件事"），并写明成本不对称（一次检索很便宜，凭记忆从零试错最贵）。slim 1390 → **1498** 字符，`SLIM_BUDGET` 1470 → 1550。
 - **守门**：`verify-prompt.mjs` 新增「『先搜再动手』是开工规则」用例（无条件措辞 + 三类触发词 + 成本不对称，外加一条**反向**断言：不得退回「问题可能已沉淀成笔记」）；预算上调的理由写进脚本注释。
 
-- **v0.36.0**（2026-11-16）：**跟上 DSH 0.2.2-rc.3，并用上它的新座位：助手消息里的 `tid` / `tiddlywiki` 代码块就地渲染成真 TiddlyWiki**。
-- **新功能**：`conversation.chat.markdown.fence`（0.2.2-rc.3 才有的**按语言**包裹型座位，`kind: hoc`）注册两层（`tid` / `tiddlywiki`；官方已占 `diff`/`math`/`patch`，一个不撞）：回复里贴的 tiddler 从「一堆 `title:` 字段行加原始 wikitext」变成真渲染（链接 / 宏 / 样式都生效），右上角「看源码」切回原文；`tid` 语言先用 `parseTidText()` 剥 frontmatter，标题单独显示。三条硬约束：**流式输出期间不预览**（每个 token 都重渲染 = 请求风暴 + 闪烁，直接还宿主的原始代码块）、**请求中 / 失败 / 空正文一律退回原始代码块**（绝不空白）、渲染仍只走宿主 `/render` 净化管线（铁律 #7）。老宿主（rc.2 之前）没有这个座位 ⇒ `slots.inject` 拿不到声明，什么都不注册，聊天里只见原始代码块。
-- **这次升级的实测结论（rc.1 → rc.3）**：19 条官方升级指南逐条核过，**0 条硬性必改**。座位表 109 → 116（7 个新增、**零删除、零 kind/scope 变化**），官方 `tool.call.toolview` key 58 → 62（`office_render` / `office_recalculate` / `office_convert` + `subagent_fork`），我们那 17 个 `tiddlywiki_*` 一个不撞；`tools` / `systemPrompt.section` / `commands.register` / `skills.register` / `webServer` / `documentPreviews` / `contextMenus` / 客户端 locale 全部照旧；工具出口校验（`validateJsonSchemaValue` + `ToolOutputError`）仍在 `dsh-tools/lib/pipeline.js`（校验实现挪进了哈希命名的 `lib/shared-<hash>.js` 分块，`lib/json-schema.js` 这个路径已经不存在）。`engines.dsh = ">=0.2.1-rc.3 <0.3.0"` 天然覆盖 rc.3，**不抬下限**（新座位全是可选的）。
-- **修掉一个假绿**：`verify-dsh-contract.mjs` 的座位目录解析器写死了双引号，而 rc.3 的构建产物换成了**反引号模板串** ⇒ 解析出 **0 条**座位（「目录解析成功」「我们的座位都在宿主里」两条红），更糟的是 `parseTakenToolKeys` 失效后返回**空集**，于是「17 个工具视图没撞官方已占用的 key」从真检查退化成**永远绿**。现在两种引号都收、值按「切到下一个引号字符」取（不依赖条目边界），并加两条防假绿断言：taken-key 列表**非空**、fence 座位**点名**存在（`MIN_OUR_SLOTS` 8 → 9）。
-- **守门**：新增 `scripts/verify-tid-fence.mjs`（进 `verify:unit`，11 条：hoc 三件套 `id`/`key`/`order`、语言表与非官方占用、所有 hook 都在早退之前、流式短路在发请求之前、只走 `/render`、失败与请求中都不空白、`safeMount` 接线与 disposer 回收、外壳 CSS 与 `:focus-visible`、文案全走 `t()` 且键在 `i18n-frame.ts` 两侧齐备）。`npm run build` 后 client bundle 783.7 KB（< 1 MB 上限）。
-
-## 历史版本（一句话，162 条，新的在上）
+## 历史版本（一句话，163 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.36.0 | 2026-11-16 | 对齐 DSH 0.2.2-rc.3：消息内 `tid`/`tiddlywiki` 代码块就地渲染（`conversation.chat.markdown.fence`），并修 `verify-dsh-contract` 的座座位目录解析假绿 |
 | v0.35.1 | 2026-11-13 | 代码审计修复批次（48 项）：render 命名空间封锁、写侧守卫、`ConfigStore` 缓存、会话作用域唯一临时名、`WikiServer` 启动竞态、设置页基线刷新等 |
 | v0.35.0 | 2026-11-06 | 对齐 DSH 0.2.2-rc.1 的契约审计与两批落地（engines 加上界、插件卡元数据、`settings.section.icon`、会话右键「绑定本会话知识库」、`verify-dsh-contract` 假绿修复）|
 | v0.34.1 | 2026-11-06 | `tiddlywiki_search` 支持纯标签筛选（issue #1：此前崩 `reading 'split'`、修掉后又被空 query 判成 0 条、回执还把 `undefined` 交回宿主）|

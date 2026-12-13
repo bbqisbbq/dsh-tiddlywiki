@@ -55,12 +55,6 @@ export interface SessionRouteDeps {
    * http(s) and therefore needs the absolute form (see client/endpoints.ts).
    */
   twProxyPath: string
-  /**
-   * Absolute loopback base for the TW proxy, or `undefined` when the request's
-   * Host header cannot yield one. Undefined is a legitimate answer (the summary
-   * route simply omits `twUrlAbsolute` then), so the type keeps it.
-   */
-  twProxyAbsoluteBase: (req: IncomingMessage) => string | undefined
 }
 
 /**

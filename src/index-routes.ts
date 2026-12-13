@@ -215,6 +215,10 @@ export function createRouteStage(deps: RouteStageDeps): RouteStage {
             id: entry.id,
             label: entry.label,
             status: runtime?.server.status().status ?? 'stopped',
+            // 该库 TW 子进程自己的回环 origin（v0.36.8）。桌面端（页面在
+            // `dsh-app://app`）用它做 iframe 地址：那是另一个服务器、不受宿主的
+            // 跨站围栏约束，且文档协议是 http，TW 的同步适配器因此能加载。
+            ...(runtime === undefined ? {} : { url: runtime.server.status().url }),
             agentVisible: entry.agentVisible,
             autostart: entry.autostart,
             running: runtime?.isRunning() === true,

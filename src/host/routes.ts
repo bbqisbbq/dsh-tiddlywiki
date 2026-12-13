@@ -53,7 +53,7 @@ import type { WikiServer } from './wiki.ts'
 import { GitConflictStateError, type GitFace, type GitStatusView } from './git.ts'
 import { PATH_PREFIX, TW_PROXY_PREFIX, TW_PROXY_PATH } from './wiki.ts'
 import type { SessionQueryFace } from './session-summary.ts'
-import { readBody, json, guardHandler, errorStatus, rejectCrossSiteWrite, rejectNonRead, absoluteHostBase } from './http.ts'
+import { readBody, json, guardHandler, errorStatus, rejectCrossSiteWrite, rejectNonRead } from './http.ts'
 import { drainThenStop } from './seeds.ts'
 import { WriteConflictError } from './write-policy.ts'
 import { conflictTokens, resolveTags, timestampTitle } from './routes-helpers.ts'
@@ -368,14 +368,6 @@ export function registerRoutes(ctx: { webServer: WebServerFace }, deps: RouteDep
   // cannot free a lock someone else holds (see host/mutation-lock.ts).
   const endMutation = (label: string): void => mutationLock.end(label)
 
-  /**
-   * Absolute twin of `twProxy` for embedders whose own document is not on
-   * http(s) — the DSH desktop app's `dsh-app:` renderer (v0.26.7). See
-   * `absoluteHostBase()` in http.ts for the full why; clients only consult it
-   * while their own page is not http(s), so nothing changes for http(s)
-   * deployments.
-   */
-  const twProxyAbsoluteBase = (req: IncomingMessage): string | undefined => absoluteHostBase(req.headers.host, TW_PROXY_PATH)
 
   /**
    * 503 when `?wiki=<id>` names a REGISTERED but STOPPED knowledge base (v0.29.0).
@@ -413,10 +405,6 @@ export function registerRoutes(ctx: { webServer: WebServerFace }, deps: RouteDep
       // the spawn line's `password=…` (or a forwarded Authorization header).
       logs: redactLogLines(view.logs),
       twProxy: TW_PROXY_PATH,
-      // Absolute twin of `twProxy` for embedders whose own document is not on
-      // http(s) — the DSH desktop app (`dsh-app://app`); see
-      // twProxyAbsoluteBase(). Absent when the Host header is unusable.
-      twProxyAbsolute: twProxyAbsoluteBase(req),
       git: gitSummary,
       note: { tag: deps.noteDefaults(req).tag },
       ui: deps.uiDefaults(req),
@@ -473,7 +461,7 @@ export function registerRoutes(ctx: { webServer: WebServerFace }, deps: RouteDep
     sendToAgentEnabled: deps.sendToAgentEnabled,
     sendToAgentToken: deps.sendToAgentToken,
     twProxyPath: TW_PROXY_PATH,
-    twProxyAbsoluteBase,
+
   })
 
   const handleEdit = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -496,7 +484,7 @@ export function registerRoutes(ctx: { webServer: WebServerFace }, deps: RouteDep
         ...conflictTokens(body) })
       deps.autoCommit(req)
       invalidateGitStatus()
-      json(res, { ok: true, ...result, twUrl: TW_PROXY_PATH, twUrlAbsolute: twProxyAbsoluteBase(req) })
+      json(res, { ok: true, ...result, twUrl: TW_PROXY_PATH, twDirect: deps.server(req)?.status().url })
     } catch (err) {
       if (err instanceof WriteConflictError) {
         json(res, { ok: false, error: err.message, conflict: true }, 409)

@@ -76,20 +76,16 @@ function test(name, fn) {
 }
 
 const REL = '/dsh-tiddlywiki/tw/'
-const ABS = 'http://127.0.0.1:19387/dsh-tiddlywiki/tw/'
 
 test('twProxyFor：single 模式忽略 id —— 现有安装逐字不变', () => {
-  assert.deepEqual(twProxyFor('single', 'work', REL, ABS), { relative: REL, absolute: ABS })
+  assert.deepEqual(twProxyFor('single', 'work', REL), { relative: REL })
   assert.deepEqual(twProxyFor(undefined, 'work', REL), { relative: REL })
 })
 
-test('twProxyFor：multi 模式给出该库自己的路径（相对与绝对都带）', () => {
-  assert.deepEqual(twProxyFor('multi', 'work', REL, ABS), {
-    relative: '/dsh-tiddlywiki/tw/work/',
-    absolute: 'http://127.0.0.1:19387/dsh-tiddlywiki/tw/work/',
-  })
-  // 绝对基址是桌面端（dsh-app: 渲染器）唯一能加载同步适配器的形式，同样必须带 id。
-  assert.equal(twProxyFor('multi', 'work', REL, ABS).absolute.endsWith('/tw/work/'), true)
+test('twProxyFor：multi 模式给出该库自己的路径（相对路径带 id）', () => {
+  // v0.36.8：绝对孪生已删除 —— 桌面端改用该库 TW 子进程自己的回环 origin
+  // （每库各自一个端口，不需要也不该拼 id），所以这里只断言相对路径。
+  assert.deepEqual(twProxyFor('multi', 'work', REL), { relative: '/dsh-tiddlywiki/tw/work/' })
 })
 
 test('twProxyFor：multi 但没有焦点库 → 仍是裸路径（= 默认库）', () => {
@@ -325,7 +321,10 @@ test('快速笔记：整张卡片（标签/最近/草稿/附件/保存/弹窗）
   assert.match(note.slice(tagCallAt, tagCallAt + 160), /wikiQuery/, '调用点必须把 wikiQuery 交给标签编辑器（漏传 = 建议列表来自默认库）')
   // 弹窗编辑器必须落在同一个库（写入 A、编辑器打开 B 是"看起来成功了"的失败）
   // v0.30.41：目标库状态在 note-widget-scope.ts 里，前两个参数改从那里取 —— 钉语义。
-  assert.match(note, /twProxyFor\([^,]+, [^,]+, payload\.twUrl, payload\.twUrlAbsolute\)/)
+  // v0.36.8：弹窗编辑器同样改走「该库 TW 子进程的直接 origin」（payload.twDirect），
+  // 宿主代理在 dsh-app: 页面上会被 0.3 的跨站围栏 403。
+  assert.match(note, /twProxyFor\([^,]+, [^,]+, payload\.twUrl\)/)
+  assert.match(note, /resolveTwUrl\(bases\.relative, payload\.twDirect\)/)
   // 单库安装：名册 ≤1 时连选择器都不显示，targetWiki 保持 undefined
   assert.match(note, /if \(roster\.length <= 1\)/, '必须有单库分支（不显示选择器、targetWiki 保持 undefined）')
   assert.match(note, /targetPicked/, '卡片里显式选过之后不得再被焦点库带走')

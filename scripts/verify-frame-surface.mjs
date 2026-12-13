@@ -503,9 +503,9 @@ await test('隐藏时 openTiddler 返回 false（链接要能落回中央面板�
   surface.dispose()
 })
 
-console.log('桌面版（dsh-app: 非 http 文档）—— 必须把 frame 指到宿主的绝对 http 基址')
+console.log('桌面版（dsh-app: 非 http 文档）—— 必须把 frame 指到该库 TW 子进程自己的回环 origin')
 
-await test('/status 的 twProxyAbsolute 被采用；http(s) 页面继续用自身 origin', async () => {
+await test('桌面用该库的直接 origin；http(s) 页面继续用自身 origin 的相对路径', async () => {
   const real = globalThis.location
   invalidateStatus()
   statusMode = 'ok'
@@ -513,9 +513,12 @@ await test('/status 的 twProxyAbsolute 被采用；http(s) 页面继续用自�
     ok: true,
     status: 'running',
     twProxy: '/dsh-tiddlywiki/tw/',
-    twProxyAbsolute: 'http://127.0.0.1:19387/dsh-tiddlywiki/tw/',
+    // v0.36.8：TW 子进程自己的回环 origin（不是宿主代理）。宿主的跨站围栏会
+    // 拒绝从 dsh-app://app 出发的请求（403 forbidden），而这是另一个服务器、
+    // 且文档协议是 http（TW 的同步适配器只在 http(s) 文档里加载）。
+    url: 'http://127.0.0.1:19387',
   }
-  // 非 http(s) 文档（DSH 桌面版）→ 采用绝对基址。
+  // 非 http(s) 文档（DSH 桌面版）→ 采用该库的直接 origin。
   globalThis.location = { protocol: 'dsh-app:', origin: 'dsh-app://app' }
   try {
     const made = makeSurface()
@@ -524,8 +527,8 @@ await test('/status 的 twProxyAbsolute 被采用；http(s) 页面继续用自�
     await settle()
     assert.equal(
       made.frame.dataset.loaded,
-      'http://127.0.0.1:19387/dsh-tiddlywiki/tw/',
-      'dsh-app: 页面必须把 iframe 指向宿主回环 http 基址（TW 只在 http(s) 文档里加载 sync adaptor，否则没有 syncer、只读样式会把 ＋/编辑全藏掉）',
+      'http://127.0.0.1:19387',
+      'dsh-app: 页面必须把 iframe 指向该库 TW 子进程的回环 origin（宿主代理会被 0.3 的跨站围栏 403；且 TW 只在 http(s) 文档里加载 sync adaptor）',
     )
     made.surface.dispose()
     // 同一个载荷在 http 页面上必须**忽略**绝对基址（局域网/域名/HTTPS 部署不得被改源）。

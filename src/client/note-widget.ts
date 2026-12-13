@@ -184,7 +184,7 @@ export function createNoteWidget(): NoteWidgetHandle {
         signal: AbortSignal.timeout(10_000),
       })
       const payload = (await res.json().catch(() => null)) as
-        | { ok?: boolean; title?: string; draftTitle?: string; twUrl?: string; twUrlAbsolute?: string; error?: string }
+        | { ok?: boolean; title?: string; draftTitle?: string; twUrl?: string; twDirect?: string; error?: string }
         | null
       if (!res.ok || payload?.ok !== true) {
         toast(t('note.openFailed', { message: payload?.error ?? `HTTP ${res.status}` }))
@@ -202,15 +202,15 @@ export function createNoteWidget(): NoteWidgetHandle {
       autosave.markPersisted(title, text, tags)
       loadedToken = null
       // twUrl is the same-origin proxy path (e.g. /dsh-tiddlywiki/tw/);
-      // resolveTwUrl turns it into an absolute URL against this page's origin
-      // so the popup works from any host/domain DSH is reached on (loopback,
-      // LAN, Tailscale, HTTPS) — and, on the DSH desktop app (`dsh-app:`), to
-      // the host's loopback HTTP base, without which TW's sync adaptor refuses
-      // to load and the native editor would come up read-only.
+      // resolveTwUrl resolves it against this page's origin so the popup works
+      // from any host/domain DSH is reached on (loopback, LAN, Tailscale, HTTPS);
+      // on the DSH desktop app (`dsh-app:`) it uses the wiki's OWN loopback
+      // origin instead, which is both fence-free and an http document (TW's sync
+      // adaptor loads there — see endpoints.ts).
       // 弹窗编辑器必须落在**同一个**库上（v0.28.0）：写入的是 A、编辑器打开 B（空的）
       // 是这张卡片最容易出现的"看起来成功了"的失败。
-      const bases = twProxyFor(scope.getMode(), scope.getTargetWiki(), payload.twUrl, payload.twUrlAbsolute)
-      const popupUrl = `${resolveTwUrl(bases.relative, bases.absolute)}#${encodeURIComponent(payload.draftTitle)}`
+      const bases = twProxyFor(scope.getMode(), scope.getTargetWiki(), payload.twUrl)
+      const popupUrl = `${resolveTwUrl(bases.relative, payload.twDirect)}#${encodeURIComponent(payload.draftTitle)}`
       openEditorPopup(popupUrl, payload.title ?? title)
       toast(t('note.openedInPopup', { title: payload.title ?? title }))
       return true

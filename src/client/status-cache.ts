@@ -21,16 +21,14 @@ import { STATUS_ENDPOINT } from './endpoints.ts'
 export interface StatusPayload {
   ok?: boolean
   status: string
+  /**
+   * This knowledge base's OWN loopback origin (the TW child process, v0.36.8).
+   * The desktop renderer (`dsh-app:`) frames THIS instead of the proxy — see
+   * `resolveTwUrl`; http(s) pages keep using `twProxy`.
+   */
   url?: string
   /** Same-origin TW proxy path (e.g. /dsh-tiddlywiki/tw/); the iframe base. */
   twProxy?: string
-  /**
-   * Absolute twin of `twProxy` (host loopback HTTP base, v0.26.7). Used only
-   * when this document is not on http(s) — the DSH desktop app's `dsh-app:`
-   * renderer, where a relative path would leave TW without a sync adaptor.
-   * See `resolveTwUrl`.
-   */
-  twProxyAbsolute?: string
   wikiPath?: string
   error?: string
   git?: {
@@ -65,6 +63,8 @@ export interface StatusPayload {
     autostart: boolean
     running: boolean
     path: string
+    /** Per-wiki direct TW origin (v0.36.8), present while that wiki runs. */
+    url?: string
     /** Per-wiki entry icon (v0.28.4): a curated name or a short emoji. */
     icon?: string
   }>
