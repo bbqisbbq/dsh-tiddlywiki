@@ -6,6 +6,11 @@
 
 ## 最近版本（详细）
 
+- **v0.36.4**（2026-12-13）：**只抬版本号，代码与 v0.36.3 完全一致** —— v0.36.3 被 npm 收进了**暂存区**。
+- **发生了什么**：`npm publish` 回执是 `+ dsh-tiddlywiki@0.36.3`（退出码 0），但 registry 上查不到它（`npm view` 与该版本的 tarball URL 都 404），再发同版本报 `E409 Conflict — Cannot publish over previously staged version "0.36.3"`。npm 的**暂存发布（staged publish）**：granular token 的"bypass 2FA"能力正在被收紧（2027-01 关停直发），用它 publish 只进暂存区，必须有人工 2FA 的"存在性证明"才上线；CLI 的 `+ pkg` 只代表"已受理，处理中"。
+- **为什么不原地重发**：同一个版本号**不能**再发布（暂存的也不行），所以只能抬 patch。这也是本仓库第二次栽在这上面（上一次是 v0.30.64）。
+- **教训（已写进 wiki「坑与解法」）**：发版判据永远是 **registry 上 `time[version]` 存在 + tarball `HEAD` 200**，不是 CLI 回执；真出这事用 `npm stage list <pkg>` 看暂存、`npm stage approve <stage-id>` + OTP 批准，或改用带人工 2FA 的 `npm login` 会话 / `npm publish --otp=…`。
+
 - **v0.36.3**（2026-12-13）：**修「桌面端每次安装更新都失败」——根因是插件退出路径超出 DSH 给整棵插件树的 5 秒 dispose 宽限**（作者报障：桌面版更新下载完成后点安装，反复报「未能安全停止任务，更新尚未安装」）。
 - **机制（实测链路）**：桌面版安装更新 = 先停宿主。shell 发 `shutdown` → host 调 `shutdown.shutdown(0)` → `createProcessShutdown()` 给**整棵树 5 秒**，超时就 `process.exit(0)`；宿主于是发不出 `shutdown-complete`，shell 判 `DesktopHostUncleanExitError` 并弹「未能安全停止任务」。所以**插件退出慢 = 更新装不上**，而且被强杀后没来得及停的 TW 子进程会留成孤儿（继续占端口）。
 - **根因**：旧 teardown 是「3s 启动竞速 + `farm.disposeAll()` 按库**串行**、每库都跑**完整**排干」。而 `flushPendingWrites` 光第二段那个同步节流窗就 **≥1.4s**（`min(1000+400, 4000)`），多数仓 3 个库 ⇒ **≈6s**，稳定超时；本机实测安装失败的宿主就是在下载完成后 5s 被强杀、7s 后又被重新拉起（PID 时间线），全程无报错日志。
@@ -56,16 +61,11 @@
 - **修法**（原则：空 query 仍不匹配任何东西，但**有其它过滤条件时不短路**）：`search(query: string | undefined)` + `(query ?? '')`；短路条件收窄成「terms 为空**且** tags/since/type/field 都没有」；工具层先把 `args.query ?? ''` 归一，回执与 `snippetAround` 都用归一后的值；回执渲染在无关键词时改写成「按条件列出（按修改时间倒序）」，不再出现空的「搜索「」」。
 - **守门**：`scripts/verify-tools.mjs` 新增一组 E2E（`tags` / 单值 `tag` / 多标签 AND / `tags`+`field:value` / `type`+`tag` / 长正文摘要 / 回执可 JSON 无损往返 / 渲染不含「搜索「」」），并把旧的「空白 query + tag 必须 0 条」断言改判成「**光有空查询**才 0 条」。反向验证：把归一去掉 ⇒ 无损往返断言 + schema 反查（`query 应为 string，实际 undefined`）双双变红；把短路条件还原 ⇒ 新用例与旧的多词 AND 用例变红。
 
-- **v0.34.0**（2026-10-27）：**移除「发布到微信公众号」功能**（作者裁定：没必要）。
-- **删了什么**：三条路由 `/wechat/{ready,publish,publish/status}`；配置 `wechat{enabled,command,adapter,token,dsn,endpoint}` 与设置页「可选功能：微信公众号发布」整块（含提示词预览里随开关变化的草稿字段）；注入提示词里的发布前约定（`PUBLISH_RULE`）；三个 gated seed `publish-spec` / `wechat-setup` / `wechat-publish`；`WechatPublishRunner` + 契约层（`wechat-publish.ts` / `wechat-publish-contract.ts`，约 900 行）；TW 工具栏「发布到公众号」按钮 bundle 及其 `build-*` / `gen-*` / 三个 `verify-wechat-*` 守门；`tools/wechat/` 的 opencli adapter 全家（`wechat-html.js` / `weixin-flow.js` / `publish-note*` / 安装与回填脚本）；文档 `docs/wechat-publish-setup.md` 与设计稿。
-- **顺手拆掉的机制**：seed 的 `gate` 机制随最后一个使用者一起删除 —— `runAllSeeds` 不再有 gate 分支，`SeedContext.wechat` 也没了；seed 注册表 **13 → 10 项**（核心 3 + 起步 2 + 可选 5）。`admin-secrets` 不再打码 `wechat.token`，`STRING_CONFIG_PATHS` / `BOOLEAN_CONFIG_PATHS` 去掉五条 `wechat.*`。客户端 i18n 475 → 467 键，`index.ts` 公共面 −33 个名字（289 个）。
-- **旧 wiki 怎么办**：插件**不会**替你删已写进 wiki 的那几篇内容（`发布元数据规范` / `微信公众号发布指南` / `$:/plugins/dsh/wechat-publish`）——自行在 TW 里删除即可。旧配置 tiddler 里残留的 `wechat` 块按未知键透传保留、不再被读取。
-- **为什么一起删而不是留着**：它是本插件里唯一会**按配置去 spawn 外部 CLI** 的能力，牵着一整条 opencli + 浏览器扩展的安装链（插件替你装不了），维护面却是四个守门脚本加两份生成脚本；收益只在「一键存草稿箱」，而发表仍要人手扫码。
-
-## 历史版本（一句话，158 条，新的在上）
+## 历史版本（一句话，159 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.34.0 | 2026-10-27 | 移除「发布到微信公众号」整块（三条 /wechat/* 路由 + wechat.* 配置 + opencli spawn 链 + 随之没人用的 seed gate 机制），已写进 wiki 的内容不代删 |
 | v0.33.4 | 2026-10-26 | 四路只读审计修复批（trashbin 恢复丢标签、写侧缺 isBlockedProxyTitle、MutationLock.end() 无所有权校验、多库链接正则漏 /tw/<id>/、一堆确定缺陷与死代码）|
 | v0.33.3 | 2026-10-26 | `.tid` 预览改为先看内容：新增 `summarizeTid()` 只单列 title/tags/时间，机械字段折进「另外 N 个字段」；实现名改成「真 TiddlyWiki 渲染」以便在宿主的实现选择菜单里认出来 |
 | v0.33.2 | 2026-10-26 | `.tid` 预览仍不生效的真因是**加载顺序**：抢在 `documentPreviews` 服务出现前 `ctx.get` 只拿到 undefined，改为 250ms×40 短轮询 + 逐步诊断日志 |
