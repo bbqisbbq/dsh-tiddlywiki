@@ -6,6 +6,15 @@
 
 ## 最近版本（详细）
 
+- **v0.36.5**（2026-12-13）：**把 `engines.dsh` 放宽到 `>=0.2.1-rc.3 <0.4.0`**，让插件能留在 DSH **0.3.x** 上（作者要在 0.3.0-rc.1 上验证「桌面端安装更新」的修复，而上界 `<0.3.0` 会让插件被宿主直接跳过、知识库入口消失）。
+- **核对方法（只读，逐项查 0.3.0-rc.1 的 npm 包与它自带的升级指南）**：
+  - **工具注册**：`@deepseek-ai/dsh-tools@0.3.0-rc.1` 的 `ToolsService` 仍 `implements ToolRegistry`，`register(tool: ToolDefinition): () => void` **签名不变**（`lib/types/index.d.ts:77`）。被移除的只是 `register(tool, { when })` 这类**条件注册** API 与 `resolve()/executable()/definitions()/schemas()`——我全仓 grep 过：我们从没调用 `tools.get/getAll/execute/setRoot`，只用 `register`，**零影响**。
+  - **客户端座位**：在 0.3.0-rc.1 的 `dsh-client-ui-{settings,conversation,sidebar-right,tool,chat}` 包里逐个 grep，我们用的 9 个座位**全部仍在**（`settings.section`、`settings.section.icon`、`conversation.input.dock/left`、`conversation.view`、`sidebar.right.pane.tab`、`sidebar.right.tab.document`、`tool.call.toolview`、`conversation.chat.markdown.fence`）；`ctx.documentPreviews` / `ctx.contextMenus` 在 0.3.0-rc.1 文档里仍被描述为现役服务。
+  - **engines 判定**：0.3.0-rc.1 的 `dsh-app-boot/src/plugin-compatibility.ts` 逻辑与 0.2.2 一致（`semver.satisfies(…, { includePrerelease: true })`），`<0.4.0` 能覆盖 `0.3.0-rc.1`。
+  - **官方升级指南**：0.2.2-rc.5 → 0.3.0-rc.1 之间 30 余条（`docs/upgrade-guide`）**没有一条**点名我们要用的挂点（`tools.register` / `systemPrompt.section` / `commands` / `skills` / `webServer` / `documentPreviews` / `contextMenus` 座位），涉及的 `tool-registry-roots` / `react-19` / `hoc children` / `useTheme` / `responsive-document props` 等条目都不落在我们手工构造的用法上。
+- **仍然存在的风险（写在明处）**：客户端跑在宿主提供的 **React 19** 上（我们 `deps.neverBundle: ['react']`，不打包副本；组件都是函数组件，不用 `ReactDOM.render`/`defaultProps`，但**没有在 0.3.x 上做过真机 UI 冒烟**）。所以 0.3.x 第一次装上后请把知识库面板、设置页、工具卡、`.tid` 预览各点一遍。
+- **为什么不直接等宿主放宽**：`engines.dsh` 是宿主的硬门，被跳过时用户只看到一行 warning、知识库整个消失——比"可能有个别 UI 小问题"更糟。
+
 - **v0.36.4**（2026-12-13）：**只抬版本号，代码与 v0.36.3 完全一致** —— v0.36.3 被 npm 收进了**暂存区**。
 - **发生了什么**：`npm publish` 回执是 `+ dsh-tiddlywiki@0.36.3`（退出码 0），但 registry 上查不到它（`npm view` 与该版本的 tarball URL 都 404），再发同版本报 `E409 Conflict — Cannot publish over previously staged version "0.36.3"`。npm 的**暂存发布（staged publish）**：granular token 的"bypass 2FA"能力正在被收紧（2027-01 关停直发），用它 publish 只进暂存区，必须有人工 2FA 的"存在性证明"才上线；CLI 的 `+ pkg` 只代表"已受理，处理中"。
 - **为什么不原地重发**：同一个版本号在处理期间**不能**再发布（暂存的也不行），所以只能抬 patch —— 这也是本仓库第二次栽在 npm 的暂存/处理状态上（上一次是 v0.30.64）。
@@ -56,16 +65,11 @@
 - **守门**：新增 `scripts/verify-context-menu.mjs`（进 `verify:unit`，12 条：可选读法不进 inject、有界重试、resolver 无 await/fetch、预热是 fire-and-forget、单库早退、只取 `agentVisible`、切库只有一份实现、分区与图标共用 id 常量、图标不传 label 且 `{size, active}` 只改描边、`locale/*.json` 只放 meta、`icon.svg` 在 256 KiB 内）；`verify-dsh-contract.mjs` 降低限 7 → 8 并加点名断言；`verify-package-contents.mjs` 把 `locale/{zh,en}.json` 与 `icon.svg` 列入必需（漏了不报错，只会让插件卡静默退回英文描述与默认图标）；`verify-wiki-focus.mjs` 的两条切库规则**原样**跟到 `session-wiki.ts`（不放宽）。反向验证：5 次注入（resolver 加 await / `contextMenus` 塞进 inject / 单库阈值改 ≤0 / 图标 id 改回硬编码 / 选择器自己再 POST）全部精确变红。
 - **刻意没做的**：① 「选中聊天文字 → 存成笔记」——0.2.2 只有**用户气泡**和 **reasoning 正文**带 `data-text-interaction-source`，助手 Markdown 正文没有，做了会有"有时候能选中、有时候不能"的观感，留待后续；② `contextMenu.icon`——宿主实现传 `{icon}`、契约目录写 `{key, src?}`，两者矛盾，菜单行没图标不会坏，所以不赌；③ `ToolRegistrationOptions.when`——省的那点声明 token 抵不上"工具声明与注入提示词不一致"的风险；④ `/tw/*`、`/upload`、`/render` 改 `WebResource`——它以 Fetch 语义只答 GET/HEAD，而 TW 写操作要 PUT/DELETE，`/session/wiki` 还是 GET+POST 同路径。
 
-- **v0.34.1**（2026-11-06）：**修 `tiddlywiki_search` 的「纯标签筛选」**（issue #1，用户实测报告）。
-- **症状**：只传 `tags` / `tag`、不传 `query` 时**三层坏**，一层修完才露出下一层 —— ① `Cannot read properties of undefined (reading 'split')`；② 崩溃修掉后**恒返回 0 条**（标签过滤等于没生效）；③ 再修报 `tool "tiddlywiki_search" returned invalid output: value is not lossless JSON`。带 `query` 时一切正常，所以「按标签列出」这条日常用法一直没被任何用例走过。
-- **三处根因**：① `TiddlyWikiClient.search()` 签名写死 `query: string` 且首行裸调 `query.split(…)`，而工具 schema 里 `query` 本就是可选的（`snippetAround` 同源，正文 > 160 字时同样炸）；② 空查询的短路 `if (terms.length === 0) return { items: [], total: 0 }` 写在 `wantedTags` 过滤**之前** ⇒ 标签判断永远执行不到；③ 回执里 `query: args.query` 把 `undefined` 回给宿主，DSH 的 lossless-JSON 校验因此判整次调用 invalid output。
-- **修法**（原则：空 query 仍不匹配任何东西，但**有其它过滤条件时不短路**）：`search(query: string | undefined)` + `(query ?? '')`；短路条件收窄成「terms 为空**且** tags/since/type/field 都没有」；工具层先把 `args.query ?? ''` 归一，回执与 `snippetAround` 都用归一后的值；回执渲染在无关键词时改写成「按条件列出（按修改时间倒序）」，不再出现空的「搜索「」」。
-- **守门**：`scripts/verify-tools.mjs` 新增一组 E2E（`tags` / 单值 `tag` / 多标签 AND / `tags`+`field:value` / `type`+`tag` / 长正文摘要 / 回执可 JSON 无损往返 / 渲染不含「搜索「」」），并把旧的「空白 query + tag 必须 0 条」断言改判成「**光有空查询**才 0 条」。反向验证：把归一去掉 ⇒ 无损往返断言 + schema 反查（`query 应为 string，实际 undefined`）双双变红；把短路条件还原 ⇒ 新用例与旧的多词 AND 用例变红。
-
-## 历史版本（一句话，159 条，新的在上）
+## 历史版本（一句话，160 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.34.1 | 2026-11-06 | `tiddlywiki_search` 支持纯标签筛选（issue #1：此前崩 `reading 'split'`、修掉后又被空 query 判成 0 条、回执还把 `undefined` 交回宿主）|
 | v0.34.0 | 2026-10-27 | 移除「发布到微信公众号」整块（三条 /wechat/* 路由 + wechat.* 配置 + opencli spawn 链 + 随之没人用的 seed gate 机制），已写进 wiki 的内容不代删 |
 | v0.33.4 | 2026-10-26 | 四路只读审计修复批（trashbin 恢复丢标签、写侧缺 isBlockedProxyTitle、MutationLock.end() 无所有权校验、多库链接正则漏 /tw/<id>/、一堆确定缺陷与死代码）|
 | v0.33.3 | 2026-10-26 | `.tid` 预览改为先看内容：新增 `summarizeTid()` 只单列 title/tags/时间，机械字段折进「另外 N 个字段」；实现名改成「真 TiddlyWiki 渲染」以便在宿主的实现选择菜单里认出来 |
