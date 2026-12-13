@@ -6,6 +6,12 @@
 
 ## 最近版本（详细）
 
+- **v0.36.7**（2026-12-13）：**修「升级到 DSH 0.3.0-rc.1 后知识库面板打不开」——插件路由在 0.3.0 上默认要鉴权，浏览器拿不到 Peer 就被 403**（面板正中显示的就是宿主回的 `forbidden`）。
+- **根因**：`dsh-host-webserver` 0.3.0 的 `WebRoute.auth` 文档写得很直白：「**Defaults to required**」，`authPolicy()` 里也是 `auth ?? 'required'`。宿主自己的页面走带 Peer 的连接所以一切正常；而**插件注册的路由**没声明策略时，就从 0.2.x 的"匿名可读"悄悄变成"必须有 Peer/凭据"——面板里的 iframe（`/dsh-tiddlywiki/tw/`）和普通 `fetch` 都没有 Peer ⇒ 网页服务器直接 `res.statusCode = 403; res.end('forbidden')`。整条链路没有异常、没有日志，只有那三个字母。
+- **改法**：新增 `anonymousRoutes(ws)`（`src/host/routes.ts`），在 `index.ts` 里把 webserver **包一层**再交给路由装配：0.3.0+ 的宿主（用 `'protocol' in ws` 探测，鉴权插件读的就是它）每条路由都补 `auth: 'anonymous'`，0.2.x 老宿主原样返回、不塞未知属性。**这与 0.2.x 的行为完全对齐**（那时压根没有宿主鉴权），而我们的写路径本来就有自己的同源 / `x-requested-with` 守卫（`rejectCrossSiteWrite`）。
+- **守门**：新增 `scripts/verify-route-auth.mjs`（进 `verify:unit`，3 条：`anonymousRoutes` 必须探测 `protocol` 后才补 `auth` 且老宿主原样返回；`index.ts` 必须经它包装；`index.ts` 里不得再有绕过包装的裸注册）。
+- **给同类的教训**：0.3.0 起**任何**第三方插件的 HTTP 路由都要自己声明 `auth`，否则浏览器一律 403。`dshmarket@1.88.1` 的市场页同样打不开，原因相同、需要它自己修（我们不动 registry 装的副本）。
+
 - **v0.36.6**（2026-12-13）：**给退出收尾装上"归因时间线"，并把我们这半边再压到 1.8s**（v0.36.3 的修复在作者的机器上仍不够：重试后依旧报同一条失败）。
 - **这次的报错原文**：`desktop update: Host did not complete graceful task teardown (exit 0, signal null, shutdown acknowledged false, graceful deadline exceeded false)`。读法：宿主**以 0 退出**、没被信号杀、10 秒内退出（`graceful` 为 true），但**从未发出 `shutdown-complete`**。这条签名只对应 DSH 的两个分支：① `createProcessShutdown` 的 **5s 兜底**到点 `process.exit(0)`；② **某个 disposer 抛异常** ⇒ 同一函数立刻 `forceExit(0)`。两者症状完全一样，而宿主在 `stopping` 状态下**不写崩溃日志**，所以插件侧过去无法自证。
 - **新增耐久时间线**：`$DSH_HOME/dsh-tiddlywiki/shutdown-trace.jsonl`（`flush:true`，`process.exit()` 也留得下），逐步记录 `start → startup-settled → commit-settled → plugin-disposers → farm-disposed → repos-disposed → done`，每步都有 `*-error` 分支。**判读**：最后一条是 `done` ⇒ 我们的收尾跑完了（超时在别的插件）；停在某步 ⇒ 卡在那；出现 `*-error` ⇒ 那步抛了。文件超 128KB 自动清空。
@@ -57,17 +63,11 @@
 - **修掉一个假绿**：`verify-dsh-contract.mjs` 的座位目录解析器写死了双引号，而 rc.3 的构建产物换成了**反引号模板串** ⇒ 解析出 **0 条**座位（「目录解析成功」「我们的座位都在宿主里」两条红），更糟的是 `parseTakenToolKeys` 失效后返回**空集**，于是「17 个工具视图没撞官方已占用的 key」从真检查退化成**永远绿**。现在两种引号都收、值按「切到下一个引号字符」取（不依赖条目边界），并加两条防假绿断言：taken-key 列表**非空**、fence 座位**点名**存在（`MIN_OUR_SLOTS` 8 → 9）。
 - **守门**：新增 `scripts/verify-tid-fence.mjs`（进 `verify:unit`，11 条：hoc 三件套 `id`/`key`/`order`、语言表与非官方占用、所有 hook 都在早退之前、流式短路在发请求之前、只走 `/render`、失败与请求中都不空白、`safeMount` 接线与 disposer 回收、外壳 CSS 与 `:focus-visible`、文案全走 `t()` 且键在 `i18n-frame.ts` 两侧齐备）。`npm run build` 后 client bundle 783.7 KB（< 1 MB 上限）。
 
-- **v0.35.1**（2026-11-13）：**代码审计修复批次（48 项中的 P0/P1/P2 与大部分 P3）**。重点不是新增功能，而是把「静默丢数据 / 静默泄露 / 状态假成功」这一类问题逐条封死，并给关键路径补回归断言。
-- **安全**：① `/render` 的命名空间封锁不再只靠标题字符串——TW 过滤器可把 `$:/plugins/dsh-tiddlywiki/config` 拆成片段再 `join`，现由 render bundle 0.2.1 在渲染期间临时隐藏整个 `$:/plugins/dsh-tiddlywiki/` 命名空间（`getTiddler`/`getTiddlerText`），host 仍保留配置前缀/密钥输出扫描兜底，并拒绝浏览器直连 `/tw/.../render`（GUI 只走 host `/render`）。② `/sync` 的 `repos[].remote` 也过 `redactRemoteUrl`，不再只打码顶层字段。③ `/admin/info` 真正传入共享 `mutationLock`。④ `/agent/*` 的 send-to-agent 开关/token 改为「所有运行中库都启用才启用」的全局策略，不能再借 `?wiki=` 绕过某个库的关闭状态。
-- **数据安全**：① `put`/`append`/`batch_put` 统一 `assertTextWritable()`；`force` 不再被当作二进制→文本的转换许可，只有显式 `fields.type` 才能转换。② `rename` 先写新标题再改引用者，失败不会留下指向不存在标题的链接；`append`/`attach` 的非 heading 路径按目标笔记的 CRLF/LF 写入。③ 内置回收站先写快照和索引、最后删原条目，任一步失败回滚，不再产生不可恢复的孤儿。④ `ConfigStore` 仅在 PUT 成功后更新缓存；会话作用域文件用唯一临时名 + 进程内串行写。⑤ 快速笔记默认标题精确到秒，避免同一分钟覆盖。
-- **运行时 / 多库**：① `WikiServer.restart()` 等启动中的 `startPromise` 落定后再发新启动，不会永远停在 stopped；启动自举在每个 await 后检查 `disposed`。② farm 识别失败 runtime（`isRunning()`），启动按钮可重试；目录变更保留手动启动的 `autostart=false` 库；`repointDefault` 回报并回滚启动失败；single 模式只对显式 `set-default/set-mode` 重指运行库。③ 知识库切换 / `/admin/wikis` start-stop 接共享 `mutationLock`；非默认库保存 `git.remote` 会更新它所在仓库的 origin；cordis `config.prompt` 真正进入有效配置。④ 设置页保存后刷新基线，不再永久显示「配置在别处被改动过」；切库/重初始化后重载 TW iframe；会话选择器按 `/status.defaultId` 标记默认库，并订阅 `subscribeSessionWikiId`；快速笔记名册每次 `open()` 重新解析。
-- **客户端小修**：错误/重试清 `dataset.loaded`，切 URL 清 pending hash 定时器；标签建议切库即清空；侧边栏 `/status` 失败不再当零库；搜索/最近/标签/批量卡区分加载失败与实际为空；`ui-config` 的回退文案延迟到读取时求值；图标选择器重复打开会关闭旧监听。
-- **守门**：`verify-client-i18n`（472 键）、`verify-tools`、`verify-audit-fixes`、`verify-wiki-farm`、`verify-wiki-farm-boot`、`verify-wiki-switch`、`verify-session-scope`、`verify-write-policy`、`verify-git-multi-sync`、`selftest` 等均通过；`selftest` 新增「拆分过滤器不得读出配置」回归。`verify-package-contents` 在本机因缺少 npm 无法生成发布包清单而未能完整执行（与代码无关）。
-
-## 历史版本（一句话，161 条，新的在上）
+## 历史版本（一句话，162 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.35.1 | 2026-11-13 | 代码审计修复批次（48 项）：render 命名空间封锁、写侧守卫、`ConfigStore` 缓存、会话作用域唯一临时名、`WikiServer` 启动竞态、设置页基线刷新等 |
 | v0.35.0 | 2026-11-06 | 对齐 DSH 0.2.2-rc.1 的契约审计与两批落地（engines 加上界、插件卡元数据、`settings.section.icon`、会话右键「绑定本会话知识库」、`verify-dsh-contract` 假绿修复）|
 | v0.34.1 | 2026-11-06 | `tiddlywiki_search` 支持纯标签筛选（issue #1：此前崩 `reading 'split'`、修掉后又被空 query 判成 0 条、回执还把 `undefined` 交回宿主）|
 | v0.34.0 | 2026-10-27 | 移除「发布到微信公众号」整块（三条 /wechat/* 路由 + wechat.* 配置 + opencli spawn 链 + 随之没人用的 seed gate 机制），已写进 wiki 的内容不代删 |

@@ -83,7 +83,42 @@ export const ROUTE_PREFIX = PATH_PREFIX
 
 /** Structural webserver face (a subset of dsh-host-webserver). */
 export interface WebServerFace {
-  register(route: { kind: 'exact' | 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void }): () => void
+  register(route: {
+    kind: 'exact' | 'prefix'
+    path: string
+    handler: (req: IncomingMessage, res: ServerResponse) => void
+    /**
+     * dsh-host-webserver ≥ 0.3.0 的鉴权策略：**不传 = `'required'`**（要有有效
+     * Peer/凭据）。0.2.x 没有这个字段，传了也只是被忽略。
+     */
+    auth?: 'anonymous' | 'required' | 'deny'
+  }): () => void
+}
+
+/**
+ * 让插件路由**对浏览器可达**（v0.36.7）。
+ *
+ * WHY：DSH **0.3.0** 起 `dsh-host-webserver` 给每条路由默认 `auth: 'required'`
+ * （`WebRoute.auth` 的文档就是这么写的，`authPolicy()` 里 `auth ?? 'required'`）。
+ * 宿主自己的页面走的是带 Peer 的连接，所以它一切正常；而**插件注册的路由**一旦
+ * 没声明策略，就从"匿名可读"变成"要有 Peer"——浏览器里的 iframe / 普通 `fetch`
+ * 拿不到 Peer 时，网页服务器直接回 403 `forbidden`（TiddlyWiki 面板里看到的就是
+ * 这四个字）。
+ *
+ * 所以这里统一补上 `auth: 'anonymous'`：与 0.2.x 的行为对齐（那时压根没有鉴权），
+ * 而且我们的写路径本来就有自己的同源/`x-requested-with` 守卫（见 rejectCrossSiteWrite）。
+ *
+ * 探测方式：0.3.0 的 webserver 才有 `protocol`（鉴权插件读它决定 Secure Cookie），
+ * 老宿主没有 ⇒ 老宿主上**不传**这个字段，避免它校验未知属性。
+ */
+export function anonymousRoutes(ws: WebServerFace): WebServerFace {
+  const supportsAuth = 'protocol' in (ws as unknown as Record<string, unknown>)
+  if (!supportsAuth) return ws
+  return {
+    register(route) {
+      return ws.register({ ...route, auth: 'anonymous' })
+    },
+  }
 }
 
 /**

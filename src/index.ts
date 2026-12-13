@@ -19,7 +19,7 @@
  * @module dsh-tiddlywiki
  */
 import { AutoCommitter, GitFace } from './host/git.ts'
-import { type SessionsFace, type WebServerFace } from './host/routes.ts'
+import { anonymousRoutes, type SessionsFace, type WebServerFace } from './host/routes.ts'
 import { type PluginConfigShape } from './host/config.ts'
 import { TiddlyWebClient, isBinaryType, TEXT_LIST_FILTER } from './host/tw-api.ts'
 import { registerTiddlywikiTools, type ToolsDeps, type ToolScope } from './host/tools.ts'
@@ -693,7 +693,10 @@ export function apply(ctx: HostCtx, rawConfig: TiddlywikiConfig = {}): void {
   // the ONE mutation lock, and hands both in. Registration still happens HERE,
   // at the position it always had — nothing about the lifecycle order moved.
   ctx.inject(['webServer'], (webCtx: HostCtx) => {
-    const ws = (webCtx as unknown as { webServer: WebServerFace }).webServer
+    // v0.36.7：0.3.0 起宿主给每条路由默认 `auth: 'required'`，插件路由于是对浏览器
+    // 403（「知识库」面板里显示 forbidden）。统一补 `anonymous`（= 0.2.x 的行为），
+    // 见 `anonymousRoutes()` 的文档。
+    const ws = anonymousRoutes((webCtx as unknown as { webServer: WebServerFace }).webServer)
     const routeStage = createRouteStage({
       webServer: ws,
       get: (name) => ctx.get(name),
