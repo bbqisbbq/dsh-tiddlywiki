@@ -6,6 +6,14 @@
 
 ## 最近版本（详细）
 
+- **v0.36.3**（2026-12-13）：**修「桌面端每次安装更新都失败」——根因是插件退出路径超出 DSH 给整棵插件树的 5 秒 dispose 宽限**（作者报障：桌面版更新下载完成后点安装，反复报「未能安全停止任务，更新尚未安装」）。
+- **机制（实测链路）**：桌面版安装更新 = 先停宿主。shell 发 `shutdown` → host 调 `shutdown.shutdown(0)` → `createProcessShutdown()` 给**整棵树 5 秒**，超时就 `process.exit(0)`；宿主于是发不出 `shutdown-complete`，shell 判 `DesktopHostUncleanExitError` 并弹「未能安全停止任务」。所以**插件退出慢 = 更新装不上**，而且被强杀后没来得及停的 TW 子进程会留成孤儿（继续占端口）。
+- **根因**：旧 teardown 是「3s 启动竞速 + `farm.disposeAll()` 按库**串行**、每库都跑**完整**排干」。而 `flushPendingWrites` 光第二段那个同步节流窗就 **≥1.4s**（`min(1000+400, 4000)`），多数仓 3 个库 ⇒ **≈6s**，稳定超时；本机实测安装失败的宿主就是在下载完成后 5s 被强杀、7s 后又被重新拉起（PID 时间线），全程无报错日志。
+- **改法（三条硬约束，都进守门）**：① `disposeAll()` 改 `Promise.allSettled` **并行**（耗时 = 最慢的那个，不是和）；② 退出路径改用**有界快排干** `dispose({ drain: 'quick' })`：只跑第一段「探针落盘」（~0.3s，仍能把刚写的那条笔记带进随后的 git 提交），**跳过**节流窗那一整段；③ 整段收尾有**硬截止**（`settleWithin()`），到点对剩余库 `forceKill()` 并返回，绝不把决定权交给 DSH 的 5s 兜底。启动竞速 3s → 400ms，git 提交 600ms。最坏总耗时 ≈ 3.0s（预算常量集中在新增 `src/host/shutdown-budget.ts`，注释写明为什么要这样切）。
+- **没动的部分（重要）**：**铁律 #1 不降级** —— `/restart`、`/sync`、`/admin/restart`、知识库切换、`WikiInstance.restart()`/`drainStop()` 仍然是**完整两段排干 + 12s 预算**；快排干只存在于 `dispose()` 这一条「进程马上要结束」的路径上。
+- **顺带修掉的一个真 bug**：`settleWithin()` 的截止计时器最初写成 `unref()`，实测在事件循环里只剩待结算 promise 时会**永远不触发**（Node 直接空转退出，表现是"守卫根本不存在"）；现在不 `unref`——它的意义就是必须炸响。
+- **守门**：新增 `scripts/verify-shutdown-budget.mjs`（进 `verify:unit`，8 条源码级断言：预算常量与最坏耗时 ≤ 宽限−1s、teardown 三处预算接线、禁止串行 `await stopEntry`、必须 `forceKill`、默认 quick、重启路径**反向**断言不许出现 `skipThrottleWait`/`drainTimeoutMs`、`skipThrottleWait` 必须排在读节流窗之前）。`verify-wiki-farm.mjs` 新增 3 条**行为级**用例：默认快排干（不再逐库 `stop()`）、并行收尾（3×250ms 实测 <500ms）、超预算立即 `forceKill` 且运行集清空。
+
 - **v0.36.2**（2026-12-09）：**修侧边栏入口「跑到左边最下面」，并新增 `ui.sidebarEntryPosition` 让你自己选位置**（作者报障）。
 - **症状**：左侧三个库的入口行（书籍 / 个人 / 工作）掉到了侧边栏**末尾**——账户/设置行的下面，看着像被塞进了底部区域。
 - **根因（结构性，不是样式）**：入口行是 DOM 注入，锚点算的是「新建会话按钮的 `nextElementSibling`」。DSH **0.2.2-rc.5** 把该按钮包进了 `.newSessionRow`（列结构变成 `logoRow → newSessionRow → scrollRegion → footArea`），于是按钮的 `nextElementSibling` **恒为 null**，`insertBefore(entry, null)` 就是「追加到列末尾」。整条路径没有异常、没有日志，界面只是安静地挪了位置。
@@ -54,18 +62,11 @@
 - **旧 wiki 怎么办**：插件**不会**替你删已写进 wiki 的那几篇内容（`发布元数据规范` / `微信公众号发布指南` / `$:/plugins/dsh/wechat-publish`）——自行在 TW 里删除即可。旧配置 tiddler 里残留的 `wechat` 块按未知键透传保留、不再被读取。
 - **为什么一起删而不是留着**：它是本插件里唯一会**按配置去 spawn 外部 CLI** 的能力，牵着一整条 opencli + 浏览器扩展的安装链（插件替你装不了），维护面却是四个守门脚本加两份生成脚本；收益只在「一键存草稿箱」，而发表仍要人手扫码。
 
-- **v0.33.4**（2026-10-26）：**四路只读审计（host / 工具与数据路径 / 客户端 / 死代码）后的修复版**。
-- **数据安全**：trashbin 软删除把副本标签整体替换成 `$:/tags/trashbin`，恢复时又从 `fields.tags` 找原文——而 TW 的 `tags` 是已知字段、永远不进 `fields`，于是装了 trashbin 的库删完再恢复**标签全丢**且静默（现在副本写 `[标记, ...原标签]`，恢复只剥标记）；写工具（put / batch_put / delete / rename / append / replace / attach）**没有** `isBlockedProxyTitle()` 守卫，模型可直接改写 `$:/plugins/dsh-tiddlywiki/config`（`wechat.command` 会被 spawn、`git.remote` 下次同步生效）——读侧早就拦了，写侧一直敞着。
-- **互斥与假成功**：`MutationLock.end()` 没有所有权校验，而 `/admin/seeds/run` 对**每条**响应都调它（最常见的「重新初始化但什么都没改」压根没 begin）⇒ 会把此刻正持锁的 `/sync` 释放掉，`/admin/restart` 随即拿锁、两条路径同时排干 + 停子进程；现在 `end(label)` 校验持有者。`/admin/info`（改插件/主题/语言也会 drain + 重启）一直没接这把锁；`/restart` 与 `/admin/restart` 在目标库没在跑时回 `{ok:true,drained:true}`（什么都没重启）。
-- **多库与会话**：会话汇总的引用正则只认裸 `/tw/#标题`（多库注入的是 `/tw/<id>/#标题` ⇒ 「知识库」Tab 的读取列表系统性为空）、`NOTE_TOOL_NAMES` 漏 `tiddlywiki_replace`、汇总缓存不按库分键（3s 内串库）、工具层 `autoCommit()` 永远 touch 默认库的 committer、设置页跑 seed 丢了 `proxyBase`（多库下「重新初始化」把 `$:/config/tiddlyweb/host` 写回裸路径，那个库的编辑器此后所有 API 打到默认库）、`/admin/prompt` 预览漏掉 wechat 规则与多库链接格式。
-- **其他确定缺陷**：`config.load(undefined)` 清缓存却把 `loaded` 留成 true（下一次 `set()` 会把配置抹成只剩本次补丁）、`stop()` 打断 `start()` 后 health 永远停在 `starting`、`/note` 的 `=== true` 把「默认开启」倒过来、剪藏兜底标题的最后一个候选从未校验、剪藏正文上限（20 万字符）大于 body 上限（256KB）、不带 heading 的 append 仍塞 LF 块（CRLF 笔记被写混）、attach 吞 `tags: []`、put 回执的 `字段:` 是「调用方传了什么」、wechat 启动 spawn 抛错仍回 `ok:true`、`/api` 代理不排空 DELETE body。
-- **死代码 / 无效逻辑**：`delete` 的 `permanent: true` 逃生通道写在 `canTrash` 之前（文案指的路永远走不通）、trash list 的 `slice(-limit).reverse()` 把「字母序副本 + 时间序索引」混当「最新在前」、`empty` 在从没有索引的库上凭空建索引、`listTrashbin` 单条读取失败会掀掉整张列表、`库目录 === 仓库根` 的库在「diff 未知 ⇒ 保守重启」里被漏掉、`isPlausibleTitle` 放行 `[`、7 处被 `\t` 吃字/粘行的注释；`tiddlywiki_status`（不存在的工具名）又一次出现在错误文案里。
-- **文档**：`docs/CHANGELOG.md` 从 292 KB 压到 ~32 KB —— 最近 8 条保持详细，其余 150 条压成一句话表（演进细节交给 git log / GitHub Releases）。
-
-## 历史版本（一句话，157 条，新的在上）
+## 历史版本（一句话，158 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.33.4 | 2026-10-26 | 四路只读审计修复批（trashbin 恢复丢标签、写侧缺 isBlockedProxyTitle、MutationLock.end() 无所有权校验、多库链接正则漏 /tw/<id>/、一堆确定缺陷与死代码）|
 | v0.33.3 | 2026-10-26 | `.tid` 预览改为先看内容：新增 `summarizeTid()` 只单列 title/tags/时间，机械字段折进「另外 N 个字段」；实现名改成「真 TiddlyWiki 渲染」以便在宿主的实现选择菜单里认出来 |
 | v0.33.2 | 2026-10-26 | `.tid` 预览仍不生效的真因是**加载顺序**：抢在 `documentPreviews` 服务出现前 `ctx.get` 只拿到 undefined，改为 250ms×40 短轮询 + 逐步诊断日志 |
 | v0.33.1 | 2026-10-26 | `.tid` 预览真正生效：正文改成按 `key` 注册（写成 `id:` 会静默退化成内置纯文本），priority/title/wrap/pages 四个形状照抄宿主 |

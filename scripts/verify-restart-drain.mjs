@@ -178,7 +178,10 @@ await test('src/host/wiki-instance.ts：数**全部**调用点，不许再有一
       `第 ${call.index} 字符处的 this.server.restart() 不在 drainThenStop 的 stop 回调里（裸重启会丢队列里的写入）`,
     )
   }
-  const disposeAt = src.indexOf('async dispose(): Promise<void> {')
+  // v0.36.3：dispose() 改成 `dispose(options: { drain?: … } = {})` —— 退出路径要在里面
+  // 跑**有界快排干**（见 host/shutdown-budget.ts）。所以定位不能再写死空参签名，
+  // 否则这条守门会以「找不到 dispose()」的形式失效（它自己就是被这件事红出来的）。
+  const disposeAt = src.search(/async dispose\([^)]*\): Promise<void> \{/)
   assert.ok(disposeAt >= 0, '找不到 dispose()（断言失效）')
   for (const call of [...src.matchAll(/this\.server\.stop\(\)/g)]) {
     const before = src.slice(Math.max(0, call.index - 32), call.index)

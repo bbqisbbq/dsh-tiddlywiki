@@ -64,6 +64,15 @@ import type { SkillRegistryFace } from './host/skill-install.ts'
 import { registerNoteCommand, type CommandRegistryFace } from './host/command-note.ts'
 import { createPromptSurface, createServerTuning } from './index-prompt.ts'
 import { createClipSurface } from './index-clip.ts'
+// v0.36.3：退出收尾的硬预算（DSH 给整棵插件树的 dispose 只有 5s，而桌面端的
+// 「安装更新」正是靠它；超时 = 更新装不上 + TW 子进程变孤儿）。
+import {
+  SHUTDOWN_BUDGET_MS,
+  SHUTDOWN_COMMIT_BUDGET_MS,
+  SHUTDOWN_DRAIN_BUDGET_MS,
+  SHUTDOWN_STARTUP_WAIT_MS,
+  settleWithin,
+} from './host/shutdown-budget.ts'
 
 /** Cordis plugin name (also the client loader id / profile row id). */
 export const name = 'dsh-tiddlywiki'
@@ -698,28 +707,39 @@ export function apply(ctx: HostCtx, rawConfig: TiddlywikiConfig = {}): void {
   })
   // Teardown: everything reversible (R6 — hot reload must not leak).
   // The disposer RETURNS its promise: cordis fiber.dispose() awaits effect
-  // disposers, and dsh web's shutdown controller awaits fiber.dispose() with a
-  // 5s grace — so 结束/退出/重启 dsh web 时 TW 后端子进程会被真正停掉，而不是
-  // fire-and-forget 里与进程退出竞速（竞速会在 Windows 上遗留孤儿 TW 进程）。
+  // disposers, and dsh's shutdown controller awaits fiber.dispose() with a
+  // **5s grace** (`dsh/src/process-shutdown.ts`) — so 结束/退出/重启 dsh web 时
+  // TW 后端子进程会被真正停掉，而不是 fire-and-forget 里与进程退出竞速
+  // （竞速会在 Windows 上遗留孤儿 TW 进程）。
+  //
+  // ⚠️ v0.36.3 — 那 5 秒是**整棵插件树共享**的，而且桌面版「安装更新」走的正是
+  // 它：超时后 DSH 直接 `process.exit(0)`，宿主收不到 `shutdown-complete`，于是
+  // 安装被判定失败（「未能安全停止任务，更新尚未安装」），插件没来得及杀的 TW
+  // 子进程还留成孤儿。旧实现「3s 启动竞速 + 逐库串行完整排干（每库光节流窗就
+  // ≥1.4s）」在多库下 ≈ 6s ⇒ **每次**都装不上。现在整段都有硬预算：
+  //   启动竞速 400ms → git 提交 600ms → 全库并行收尾 2000ms ≈ 3.0s 上限。
+  // 细节与守门见 `src/host/shutdown-budget.ts` / `scripts/verify-shutdown-budget.mjs`。
   ctx.effect(() => () => {
     return (async () => {
       // Signal the startup task first (v0.19.1): it checks `disposed` after every
       // await and stops the child it may have spawned, instead of racing us and
       // leaving an orphan TW process / a bound clip-bridge port.
       disposed = true
+      // Formerly 3s: a wiki that is still cold-booting (a 700MB store needs
+      // 40s+) would eat more than half of DSH's whole grace by itself. The flag
+      // above already tells the startup task to stop whatever it spawned.
       try {
-        await Promise.race([
-          startupPromise.catch(() => undefined),
-          new Promise<void>((r) => { setTimeout(r, 3_000).unref?.() }),
-        ])
+        await settleWithin(startupPromise, SHUTDOWN_STARTUP_WAIT_MS)
       } catch { /* startup issues are already logged */ }
       // Flush a pending auto-commit BEFORE teardown, so a write made within the
-      // debounce window is not left uncommitted when dsh web stops (best-effort).
-      try { await defaultInstance()?.flushCommitter() } catch { /* best-effort */ }
+      // debounce window is not left uncommitted when dsh web stops (best-effort,
+      // and bounded: `git add -A` on a big corpus repo can take a long time).
+      try { await settleWithin(defaultInstance()?.flushCommitter() ?? Promise.resolve(), SHUTDOWN_COMMIT_BUDGET_MS) } catch { /* best-effort */ }
       disposeAll()
-      // Release EVERY knowledge base (stop + watcher + pending commit). A failure
-      // in one must not leave the others running — the farm guarantees that.
-      await farm?.disposeAll()
+      // Release EVERY knowledge base (bounded drain + stop + watcher + pending
+      // commit) — in PARALLEL, under a hard deadline that force-kills whatever is
+      // left, so a slow wiki can never turn into a failed update installation.
+      await farm?.disposeAll({ drain: 'quick', drainBudgetMs: SHUTDOWN_DRAIN_BUDGET_MS, budgetMs: SHUTDOWN_BUDGET_MS })
       // …and the plugin-wide commit layer (one committer per repository).
       repos.dispose()
     })()

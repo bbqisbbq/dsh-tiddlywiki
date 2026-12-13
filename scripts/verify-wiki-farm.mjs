@@ -223,7 +223,7 @@ await test('createRuntime 自身抛错也要被记下，不能把 apply 带崩',
   assert.deepEqual(farm.runningIds(), ['y'])
 })
 
-await test('disposeAll：全部释放、可重复调用、一个失败不挡住其余', async () => {
+await test('disposeAll({drain:full})：全部释放、可重复调用、一个失败不挡住其余', async () => {
   const log = []
   const farm = new WikiFarm(registry('multi', [mk('a', 'a', { autostart: true }), mk('b', 'b', { autostart: true })]), {
     createRuntime: (entry) => {
@@ -233,12 +233,84 @@ await test('disposeAll：全部释放、可重复调用、一个失败不挡住�
     },
   })
   await farm.startAll()
-  await farm.disposeAll()
+  await farm.disposeAll({ drain: 'full' })
   assert.deepEqual(farm.runningIds(), [], '即使 stop 抛错，也必须把 runtime 从运行集里摘掉')
   assert.ok(log.includes('dispose:a'), 'stop 失败后仍必须 dispose（否则监听/计时器泄漏）')
   assert.ok(log.includes('dispose:b'))
-  await farm.disposeAll()
+  await farm.disposeAll({ drain: 'full' })
   assert.deepEqual(farm.runningIds(), [])
+})
+
+// ── v0.36.3：退出收尾的预算（桌面端安装更新的那条路）────────────────────────
+// 背景：DSH 桌面版安装更新时先停宿主，整棵插件树的 dispose 只有 **5 秒**；超时
+// 就 process.exit(0)，宿主收不到 shutdown-complete ⇒ 更新装不上 + TW 子进程变
+// 孤儿。旧实现在这里按库**串行**、每库还跑完整排干（光节流窗 ≥1.4s）⇒ 3 个库
+// ≈6s，必然超时。下面三条用例分别钉住：默认快排干、并行、超预算强杀。
+
+await test('disposeAll 默认快排干：不再逐库跑完整 stop()，而是 dispose({drain:quick})', async () => {
+  const log = []
+  const calls = []
+  const farm = new WikiFarm(registry('multi', [mk('a', 'a', { autostart: true }), mk('b', 'b', { autostart: true })]), {
+    createRuntime: (entry) => ({
+      entry,
+      path: entryPath(entry),
+      isDisposed: false,
+      async start() { log.push(`start:${entry.id}`) },
+      async stop() { log.push(`stop:${entry.id}`) },
+      async dispose(options) { calls.push({ id: entry.id, options }); log.push(`dispose:${entry.id}`) },
+      updateEntry() {},
+    }),
+  })
+  await farm.startAll()
+  await farm.disposeAll()
+  assert.deepEqual(eventOf(log, 'stop'), [], '退出路径不许再逐库跑完整排干（那正是 6s 超时的根因）')
+  assert.equal(calls.length, 2, '两个库都必须被释放')
+  for (const call of calls) assert.equal(call.options?.drain, 'quick', `${call.id} 应以 quick 排干收尾`)
+  assert.deepEqual(farm.runningIds(), [])
+})
+
+await test('disposeAll 并行收尾：耗时是最慢的那个，不是它们的和', async () => {
+  const DELAY = 250
+  const ids = ['a', 'b', 'c']
+  const farm = new WikiFarm(registry('multi', ids.map((id) => mk(id, id, { autostart: true }))), {
+    createRuntime: (entry) => ({
+      entry,
+      path: entryPath(entry),
+      isDisposed: false,
+      async start() {},
+      async stop() {},
+      async dispose() { await new Promise((resolve) => setTimeout(resolve, DELAY)) },
+      updateEntry() {},
+    }),
+  })
+  await farm.startAll()
+  const started = Date.now()
+  await farm.disposeAll()
+  const elapsed = Date.now() - started
+  assert.ok(elapsed < DELAY * 2, `并行收尾应约 ${DELAY}ms，实测 ${elapsed}ms（串行会是 ${DELAY * ids.length}ms）`)
+})
+
+await test('收尾超预算：立刻放弃等待并 forceKill 剩余子进程（绝不留给 DSH 的 5s 兜底）', async () => {
+  const killed = []
+  const farm = new WikiFarm(registry('multi', [mk('a', 'a', { autostart: true }), mk('b', 'b', { autostart: true })]), {
+    createRuntime: (entry) => ({
+      entry,
+      path: entryPath(entry),
+      isDisposed: false,
+      async start() {},
+      async stop() {},
+      async dispose() { await new Promise(() => { /* 永不结算：模拟卡死的收尾 */ }) },
+      forceKill() { killed.push(entry.id) },
+      updateEntry() {},
+    }),
+  })
+  await farm.startAll()
+  const started = Date.now()
+  await farm.disposeAll({ budgetMs: 200 })
+  const elapsed = Date.now() - started
+  assert.ok(elapsed < 1_500, `必须在预算附近返回，实测 ${elapsed}ms`)
+  assert.deepEqual(killed.sort(), ['a', 'b'], '预算到点必须强杀所有仍未收尾的子进程')
+  assert.deepEqual(farm.runningIds(), [], '运行集必须已清空，否则状态页还会把它们当"在跑"')
 })
 
 await test('defaultRuntime：defaultId 没在跑就回落第一个在跑的；一个都没跑则 undefined', async () => {

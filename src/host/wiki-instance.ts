@@ -44,6 +44,7 @@ import { ConfigStore, DARK_PALETTE_DEFAULT, type PluginConfigShape } from './con
 import { TiddlyWebClient } from './tw-api.ts'
 import { ensureLanguage, ensurePlugin, pinLanguageTiddler } from './admin.ts'
 import { drainThenStop, flushPendingWrites, needsRestartAfterSeeds, runAllSeeds, waitForFileWrite } from './seeds.ts'
+import { SHUTDOWN_DRAIN_BUDGET_MS } from './shutdown-budget.ts'
 import { RENDER_PLUGIN_FILE } from './seed-render.ts'
 import { WikiServer, TW_PROXY_PATH } from './wiki.ts'
 import { entryPath, type WikiEntry } from './wiki-registry.ts'
@@ -630,15 +631,40 @@ export class WikiInstance {
    * Deterministic teardown. Idempotent: the plugin disposer and a rollback path
    * may both call it.
    *
-   * NOTE: this intentionally does NOT drain the syncer queue (the pre-v0.28
-   * teardown did not either) — it flushes the git committer and stops the child.
-   * Shutdown has a 5s grace in DSH, and a drain has its own bounded waits.
+   * NO FULL DRAIN BY DEFAULT — `stop()` (drain + stop + extras) already ran for
+   * the registry/switch paths, and the pre-v0.28 teardown drained nothing.
+   *
+   * `{ drain: 'quick' }` (v0.36.3) runs a BOUNDED phase-1-only drain
+   * (`SHUTDOWN_DRAIN_BUDGET_MS`, ~one probe round-trip) before the commit + kill.
+   * That is the shutdown path: DSH caps the whole plugin tree's dispose at **5s**
+   * and the full drain's throttle window alone is ≥1.4s per wiki, so a patient
+   * drain there is precisely what made every desktop update installation fail
+   * (`未能安全停止任务，更新尚未安装`) with more than one knowledge base running.
+   * The quick drain still catches what the syncer is willing to write now — the
+   * note a human just saved lands in the commit below — while costing ~0.3s.
    */
-  async dispose(): Promise<void> {
+  async dispose(options: { drain?: 'none' | 'quick'; drainBudgetMs?: number } = {}): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    if (options.drain === 'quick') {
+      await drainThenStop({
+        client: this.client(),
+        tiddlersDir: this.tiddlersDir,
+        // The kill happens at the end of this method (after the commit), so the
+        // drain itself has nothing to stop.
+        stop: async () => undefined,
+        drainTimeoutMs: options.drainBudgetMs ?? SHUTDOWN_DRAIN_BUDGET_MS,
+        skipThrottleWait: true,
+        log: this.log,
+      }).catch(() => false)
+    }
     await this.flushCommitter()
     await this.teardownExtras()
     await this.server.stop().catch(() => undefined)
+  }
+
+  /** Emergency child kill when the teardown deadline expired (see `shutdown-budget.ts`). */
+  forceKill(): void {
+    try { this.server.forceKill() } catch { /* already gone */ }
   }
 }

@@ -112,8 +112,21 @@ async function readSyncThrottleMs(client: TiddlyWebClient): Promise<number> {
  *
  * Returns false on timeout / a failed probe PUT; callers treat that as a warning
  * (the operation still proceeds — this is best-effort hardening, not a gate).
+ *
+ * QUICK MODE (v0.36.3, `skipThrottleWait`) runs PHASE 1 ONLY. It exists because
+ * DSH 桌面版把整棵插件树的 dispose 卡在 **5 秒**（见 `shutdown-budget.ts`），而
+ * 光 phase 2 那个节流窗就 ≥1.4s：退出时按库串行跑两段，3 个库 ≈ 6s，于是**每次
+ * 安装更新都失败**。快排干捞回的是同一件事里最值钱的那半截——「syncer 追平了
+ * 磁盘」——代价是理论上仍可能漏掉一个正处在节流窗里的标题；那只够丢一次写入，
+ * 而超时是「更新装不上 + TW 子进程变孤儿」。**只在进程即将结束的路径上用它**
+ * （`WikiInstance.dispose({ drain: 'quick' })`），重启/同步一律走完整两段。
  */
-export async function flushPendingWrites(client: TiddlyWebClient, tiddlersDir: string, timeoutMs = 12_000): Promise<boolean> {
+export async function flushPendingWrites(
+  client: TiddlyWebClient,
+  tiddlersDir: string,
+  timeoutMs = 12_000,
+  options: { skipThrottleWait?: boolean } = {},
+): Promise<boolean> {
   // ⚠️ 判定不能靠 mtime（v0.19.1 教训之二）：哨兵是在等待**紧接**它之前写的，
   // Windows 上新文件的 mtime 可能落在 `Date.now()` 同一/前一个时钟刻，
   // `mtime >= startedAt` 于是永远不成立、轮询到超时返回 false。改成写一段唯一
@@ -141,6 +154,7 @@ export async function flushPendingWrites(client: TiddlyWebClient, tiddlersDir: s
     }
   }
   if (!(await probeAndWait('a'))) return false
+  if (options.skipThrottleWait === true) return true
   // Phase 2: let every throttled title become ready and be written. The probe
   // itself was just saved, so it is throttled too — which is exactly why the
   // second send must wait out the window (otherwise probe B could land while
@@ -190,11 +204,19 @@ export async function drainThenStop(options: {
   stop: () => Promise<unknown>
   /** Warning sink (defaults to silence so the helper stays dependency-free). */
   log?: (message: string) => void
+  /**
+   * Drain budget (default 12s — the restart paths are allowed to be patient).
+   * The SHUTDOWN path passes a small value: DSH caps the whole plugin tree's
+   * dispose at 5s, so a patient drain there is what breaks update installation.
+   */
+  drainTimeoutMs?: number
+  /** Skip phase 2 (the throttle window). Only for the shutdown path — see `flushPendingWrites`. */
+  skipThrottleWait?: boolean
 }): Promise<boolean> {
   // No client ⇒ the child is not running ⇒ nothing is queued to lose.
   const drained = options.client === undefined
     ? true
-    : await flushPendingWrites(options.client, options.tiddlersDir).catch(() => false)
+    : await flushPendingWrites(options.client, options.tiddlersDir, options.drainTimeoutMs ?? 12_000, { skipThrottleWait: options.skipThrottleWait === true }).catch(() => false)
   if (!drained) {
     options.log?.('syncer queue may not be fully drained — writes still queued at restart time could be lost')
   }

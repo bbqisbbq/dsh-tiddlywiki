@@ -682,6 +682,30 @@ export class WikiServer {
     if (this.child === undefined) this.health = 'stopped'
   }
 
+  /**
+   * Emergency, SYNCHRONOUS child kill for a teardown that ran out of budget
+   * (v0.36.3). `stop()` waits up to `KILL_GRACE_MS` for a graceful exit; on the
+   * shutdown path we may not have that long — and a TW child that outlives the
+   * plugin keeps a bound port and a stale panel alive. So: cancel the timers,
+   * forget the child, SIGKILL it, and never await anything.
+   */
+  forceKill(): void {
+    this.stopping = true
+    if (this.restartTimer !== undefined) {
+      clearTimeout(this.restartTimer)
+      this.restartTimer = undefined
+    }
+    this.clearLateReadyWatch()
+    const child = this.child
+    this.child = undefined
+    if (child !== undefined && child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill('SIGKILL')
+      } catch { /* already gone */ }
+    }
+    this.health = 'stopped'
+  }
+
   /** Live status view (health, url, git-independent, recent logs). */
   status(): WikiStatusView {
     return {

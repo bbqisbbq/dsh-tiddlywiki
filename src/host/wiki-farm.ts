@@ -39,6 +39,7 @@
  */
 import { join } from 'node:path'
 import { isInsidePath, pathComparisonKey } from './path-key.ts'
+import { SHUTDOWN_BUDGET_MS, settleWithin } from './shutdown-budget.ts'
 import { defaultEntry, entryPath, type WikiEntry, type WikiRegistry } from './wiki-registry.ts'
 
 /**
@@ -56,7 +57,14 @@ export interface WikiRuntime {
   isRunning?(): boolean
   start(): Promise<void>
   stop(): Promise<void>
-  dispose(): Promise<void>
+  /**
+   * Release the runtime. `drain: 'quick'` asks for a BOUNDED syncer drain first
+   * (shutdown path — DSH caps the plugin tree's dispose at 5s, see
+   * `shutdown-budget.ts`); omitting it keeps the historical "no drain".
+   */
+  dispose(options?: { drain?: 'none' | 'quick'; drainBudgetMs?: number }): Promise<void>
+  /** Emergency synchronous child kill, used only when the teardown budget expires. */
+  forceKill?(): void
   updateEntry(entry: WikiEntry): void
 }
 
@@ -64,6 +72,28 @@ export interface WikiFarmOptions<T extends WikiRuntime = WikiRuntime> {
   /** Build a runtime for one entry (injected so tests can use fakes). */
   createRuntime: (entry: WikiEntry) => T
   log?: (message: string) => void
+}
+
+/**
+ * How much syncer draining a stop does (v0.36.3).
+ *
+ *   `full`  — drain (both phases, 12s budget) then stop. Restart/recycle paths.
+ *   `quick` — bounded phase-1-only drain inside `dispose()`. The SHUTDOWN path:
+ *             DSH caps the whole plugin tree's dispose at 5s.
+ *   `none`  — no drain at all (callers that already drained, or that must not).
+ */
+export type StopDrain = 'full' | 'quick' | 'none'
+
+export interface StopEntryOptions {
+  /** Defaults to `'full'` for the historical behaviour of `stopEntry()`. */
+  drain?: StopDrain
+  /** Per-wiki drain budget for `'quick'` (ignored otherwise). */
+  drainBudgetMs?: number
+}
+
+export interface DisposeAllOptions extends StopEntryOptions {
+  /** Hard deadline for the WHOLE parallel teardown; defaults to `SHUTDOWN_BUDGET_MS`. */
+  budgetMs?: number
 }
 
 /** What one `apply()`/`startAll()` actually did (logging + settings-page回执). */
@@ -462,18 +492,21 @@ export class WikiFarm<T extends WikiRuntime = WikiRuntime> {
   }
 
   /** Stop one wiki (drain + stop) and release its runtime. No-op when absent. */
-  async stopEntry(id: string): Promise<void> {
+  async stopEntry(id: string, options: StopEntryOptions = {}): Promise<void> {
     const runtime = this.runtimes.get(id)
     if (runtime === undefined) return
     this.runtimes.delete(id)
+    const drain = options.drain ?? 'full'
     try {
       if (runtime.isDisposed) return
-      await runtime.stop()
+      // 'full' is the restart/recycle path (ironclad rule #1). 'quick'/'none'
+      // skip it: `dispose()` below owns the (bounded) drain in those modes.
+      if (drain === 'full') await runtime.stop()
     } catch (err) {
       this.record(id, err)
     } finally {
       try {
-        await runtime.dispose()
+        await runtime.dispose(drain === 'full' ? {} : { drain, drainBudgetMs: options.drainBudgetMs })
       } catch (err) {
         this.record(id, err)
       }
@@ -483,10 +516,30 @@ export class WikiFarm<T extends WikiRuntime = WikiRuntime> {
   /**
    * Release every runtime (plugin teardown / disable). Idempotent, and it keeps
    * going after a failure so one wedged wiki cannot leave the others running.
+   *
+   * PARALLEL AND BUDGETED (v0.36.3). This is what runs when DSH shuts the host
+   * down to install an update, and DSH gives the WHOLE plugin tree **5 seconds**
+   * before it `process.exit`s and declares the stop unclean (`未能安全停止任务，
+   * 更新尚未安装`). The old sequential `for … await stopEntry()` — each with a
+   * full syncer drain whose throttle window alone is ≥1.4s — needed ~6s for the
+   * three knowledge bases of a normal multi-wiki setup, so installation failed
+   * EVERY time. The wikis are independent, so the cost must be the slowest one,
+   * not the sum, and whatever is still alive at the deadline gets killed instead
+   * of becoming an orphan that holds a port.
+   *
+   * `drain` defaults to `'quick'` here (bounded, phase-1-only). Pass
+   * `{ drain: 'full' }` when the caller can afford the patient drain.
    */
-  async disposeAll(): Promise<void> {
-    for (const id of [...this.runtimes.keys()]) {
-      await this.stopEntry(id)
+  async disposeAll(options: DisposeAllOptions = {}): Promise<void> {
+    const ids = [...this.runtimes.keys()]
+    if (ids.length === 0) return
+    const snapshot = ids.map((id) => this.runtimes.get(id)).filter((runtime): runtime is T => runtime !== undefined)
+    const drain = options.drain ?? 'quick'
+    const settled = await settleWithin(Promise.allSettled(ids.map((id) => this.stopEntry(id, { drain, drainBudgetMs: options.drainBudgetMs }))), options.budgetMs ?? SHUTDOWN_BUDGET_MS)
+    if (settled) return
+    this.log(`退出收尾超出 ${options.budgetMs ?? SHUTDOWN_BUDGET_MS}ms 预算：强制结束剩余 ${String(snapshot.length)} 个知识库的子进程`)
+    for (const runtime of snapshot) {
+      try { runtime.forceKill?.() } catch { /* already gone */ }
     }
   }
 
