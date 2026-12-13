@@ -37,16 +37,27 @@
 export const DSH_DISPOSE_GRACE_MS = 5_000
 
 /** 全部知识库收尾（并行快排干 + 停子进程）的总预算。 */
-export const SHUTDOWN_BUDGET_MS = 2_000
+export const SHUTDOWN_BUDGET_MS = 1_200
 
 /** 收尾时单库快排干的预算（并行执行，所以不是总预算）。 */
-export const SHUTDOWN_DRAIN_BUDGET_MS = 1_000
+export const SHUTDOWN_DRAIN_BUDGET_MS = 600
 
 /** 收尾时那次 git 提交的预算（大仓库 `git add -A` 可能很慢，必须能放弃）。 */
-export const SHUTDOWN_COMMIT_BUDGET_MS = 600
+export const SHUTDOWN_COMMIT_BUDGET_MS = 400
 
 /** 收尾时等启动任务"看见 disposed"的预算（旧值是 3s，独自就吃掉大半宽限）。 */
-export const SHUTDOWN_STARTUP_WAIT_MS = 400
+export const SHUTDOWN_STARTUP_WAIT_MS = 200
+
+/**
+ * 收尾时**每一个辅助 effect disposer** 的上限（v0.36.6）。
+ *
+ * cordis 的 `fiber.dispose()` 会 await 插件注册的**每一个** effect disposer；它们
+ * 与我们自己的 teardown effect 是**并列**的，所以任何一条卡住都会让整棵树超时——
+ * 表现和"我们慢"一模一样（`exit 0` 且没有 `shutdown-complete`）。剪藏桥的
+ * `server.close()` 就是这类：只要还有一个 keep-alive 连接没断，它就不结算。
+ * 因此这里给每条辅助 disposer 一个硬上限，到点就放行。
+ */
+export const SHUTDOWN_EFFECT_BUDGET_MS = 300
 
 /**
  * 等待一个 Promise 最多 `budgetMs`，返回它是否在预算内结算（结算含失败）。

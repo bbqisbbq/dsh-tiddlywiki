@@ -91,12 +91,40 @@ test('index.ts 的 teardown：有界启动竞速 + 有界提交 + 快排干并�
 test('index.ts 的 teardown：release 顺序仍然是 先停实例 → 停 farm → 停提交层', () => {
   const start = indexSource.indexOf('dsh-tiddlywiki: host teardown')
   const body = indexSource.slice(indexSource.lastIndexOf('ctx.effect(', start))
-  const disposeAllAt = body.indexOf('\n      disposeAll()')
+  const disposeAllAt = body.search(/(?<!farm\?\.)disposeAll\(\)/)
   const farmAt = body.indexOf('farm?.disposeAll(')
   const reposAt = body.indexOf('repos.dispose()')
   assert.ok(disposeAllAt > 0, 'disposeAll()（插件级 disposer）必须仍在')
   assert.ok(farmAt > disposeAllAt, 'farm 收尾必须排在插件级 disposer 之后')
   assert.ok(reposAt > farmAt, '提交层收尾必须排在 farm 之后（最后一个写的可能来自 farm）')
+})
+
+// ── v0.36.6：退出时间线 + 辅助 disposer 上限 ────────────────────────────────
+// 桌面端失败时的报错只说「exit 0, shutdown acknowledged false」，**不说是谁慢**；
+// 而 dispose 抛异常时 DSH 会立刻 forceExit(0)，症状与超时一模一样。所以插件必须
+// 自己留耐久时间线，并且任何一步都不许抛、不许无界等待。
+test('teardown 会把每一步写进耐久时间线（否则失败时无法归因）', () => {
+  const start = indexSource.indexOf('dsh-tiddlywiki: host teardown')
+  const body = indexSource.slice(indexSource.lastIndexOf('ctx.effect(', start))
+  assert.match(body, /createShutdownTrace\(/, 'teardown 必须开一条时间线')
+  for (const step of ['start', 'startup-settled', 'commit-settled', 'plugin-disposers', 'farm-disposed', 'repos-disposed']) {
+    assert.match(body, new RegExp(`trace\\.step\\('${step}'`), `缺少时间线节点 ${step}`)
+  }
+  assert.match(body, /trace\.done\(\)/, '跑完必须落下 done（这一条本身就是"我们没超时"的结论）')
+  for (const guarded of ['startup-error', 'commit-error', 'plugin-disposers-error', 'farm-error']) {
+    assert.match(body, new RegExp(`trace\\.step\\('${guarded}'`), `每一步都必须有 error 分支（异常 = 立刻 forceExit）`)
+  }
+  assert.ok(indexSource.includes("from './host/shutdown-trace.ts'"), 'index.ts 必须引入 shutdown-trace')
+})
+
+test('辅助 effect disposer 也有硬上限（剪藏桥 server.close 可被 keep-alive 拖住）', () => {
+  const budget = constOf(budgetSource, 'SHUTDOWN_EFFECT_BUDGET_MS')
+  assert.ok(budget > 0 && budget <= 1_000, `辅助 disposer 上限 ${budget}ms 必须很小`)
+  const start = indexSource.indexOf('createClipSurface({')
+  const body = indexSource.slice(start, start + 1_600)
+  assert.match(body, /SHUTDOWN_EFFECT_BUDGET_MS/, '剪藏桥的 effect 必须带上限')
+  assert.match(body, /settleWithin\(/, '必须用 settleWithin 兜住它')
+  assert.match(body, /createShutdownTrace\(/, '辅助 disposer 也要留痕')
 })
 
 // ── farm：并行 + 硬截止 + 强杀 ─────────────────────────────────────────────

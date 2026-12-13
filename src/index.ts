@@ -70,9 +70,20 @@ import {
   SHUTDOWN_BUDGET_MS,
   SHUTDOWN_COMMIT_BUDGET_MS,
   SHUTDOWN_DRAIN_BUDGET_MS,
+  SHUTDOWN_EFFECT_BUDGET_MS,
   SHUTDOWN_STARTUP_WAIT_MS,
   settleWithin,
 } from './host/shutdown-budget.ts'
+import { createShutdownTrace } from './host/shutdown-trace.ts'
+
+/** Error → 一行文本（退出时间线用；绝不自己抛错）。 */
+function messageOf(err: unknown): string {
+  try {
+    return err instanceof Error ? err.message : String(err)
+  } catch {
+    return 'unprintable error'
+  }
+}
 
 /** Cordis plugin name (also the client loader id / profile row id). */
 export const name = 'dsh-tiddlywiki'
@@ -495,7 +506,21 @@ export function apply(ctx: HostCtx, rawConfig: TiddlywikiConfig = {}): void {
     farm: () => farm,
     defaultInstance,
     effectiveBridge,
-    effect: (fn, label) => ctx.effect(fn, label),
+    // v0.36.6：辅助 effect disposer 也要**有界 + 留痕**。cordis 的 fiber.dispose()
+    // 会 await 插件注册的每一条 effect disposer，它们与下面的 teardown effect 是
+    // **并列**的 —— 剪藏桥的 server.close() 只要还有一个 keep-alive 连接没断就不
+    // 结算，整棵树于是超时，而失败信息只会说「exit 0 但没有 shutdown-complete」。
+    effect: (fn, label) => ctx.effect(() => {
+      const disposer = fn()
+      if (typeof disposer !== 'function') return disposer
+      return async () => {
+        const trace = createShutdownTrace(label ?? 'effect')
+        trace.step('start')
+        const settled = await settleWithin(Promise.resolve().then(async () => { await disposer() }).catch(() => undefined), SHUTDOWN_EFFECT_BUDGET_MS)
+        if (settled) trace.done()
+        else trace.step('timeout')
+      }
+    }, label),
   })
 
   // Auto-committer + filesystem watcher live on the instance (v0.28.0). They are
@@ -716,11 +741,16 @@ export function apply(ctx: HostCtx, rawConfig: TiddlywikiConfig = {}): void {
   // 它：超时后 DSH 直接 `process.exit(0)`，宿主收不到 `shutdown-complete`，于是
   // 安装被判定失败（「未能安全停止任务，更新尚未安装」），插件没来得及杀的 TW
   // 子进程还留成孤儿。旧实现「3s 启动竞速 + 逐库串行完整排干（每库光节流窗就
-  // ≥1.4s）」在多库下 ≈ 6s ⇒ **每次**都装不上。现在整段都有硬预算：
-  //   启动竞速 400ms → git 提交 600ms → 全库并行收尾 2000ms ≈ 3.0s 上限。
-  // 细节与守门见 `src/host/shutdown-budget.ts` / `scripts/verify-shutdown-budget.mjs`。
+  // ≥1.4s）」在多库下 ≈ 6s ⇒ **每次**都装不上。
+  //
+  // ⚠️ v0.36.6 — 收紧到「启动竞速 200 + git 提交 400 + 全库并行收尾 1200 ≈ 1.8s」
+  // 并且**每一步都进时间线**（`host/shutdown-trace.ts`）：因为宿主失败时的
+  // 报错只说「exit 0 但没有 ack」，不说是谁慢；时间线是唯一能分清"我们慢"还是
+  // "同一棵树上别人慢"的证据。辅助 effect disposer（剪藏桥等）也被套上硬上限。
   ctx.effect(() => () => {
     return (async () => {
+      const trace = createShutdownTrace('host-teardown')
+      trace.step('start', { runningWikis: farm?.runningIds().length ?? 0 })
       // Signal the startup task first (v0.19.1): it checks `disposed` after every
       // await and stops the child it may have spawned, instead of racing us and
       // leaving an orphan TW process / a bound clip-bridge port.
@@ -730,18 +760,31 @@ export function apply(ctx: HostCtx, rawConfig: TiddlywikiConfig = {}): void {
       // above already tells the startup task to stop whatever it spawned.
       try {
         await settleWithin(startupPromise, SHUTDOWN_STARTUP_WAIT_MS)
-      } catch { /* startup issues are already logged */ }
+      } catch (err) { trace.step('startup-error', { message: messageOf(err) }) }
+      trace.step('startup-settled')
       // Flush a pending auto-commit BEFORE teardown, so a write made within the
       // debounce window is not left uncommitted when dsh web stops (best-effort,
       // and bounded: `git add -A` on a big corpus repo can take a long time).
-      try { await settleWithin(defaultInstance()?.flushCommitter() ?? Promise.resolve(), SHUTDOWN_COMMIT_BUDGET_MS) } catch { /* best-effort */ }
-      disposeAll()
+      try { await settleWithin(defaultInstance()?.flushCommitter() ?? Promise.resolve(), SHUTDOWN_COMMIT_BUDGET_MS) } catch (err) { trace.step('commit-error', { message: messageOf(err) }) }
+      trace.step('commit-settled')
+      // Every step below is individually guarded: a rejection inside an async
+      // disposer makes DSH's shutdown controller forceExit(0) at once — the very
+      // same symptom as a timeout, so a run must never throw.
+      try { disposeAll() } catch (err) { trace.step('plugin-disposers-error', { message: messageOf(err) }) }
+      trace.step('plugin-disposers')
       // Release EVERY knowledge base (bounded drain + stop + watcher + pending
       // commit) — in PARALLEL, under a hard deadline that force-kills whatever is
       // left, so a slow wiki can never turn into a failed update installation.
-      await farm?.disposeAll({ drain: 'quick', drainBudgetMs: SHUTDOWN_DRAIN_BUDGET_MS, budgetMs: SHUTDOWN_BUDGET_MS })
+      try {
+        await farm?.disposeAll({ drain: 'quick', drainBudgetMs: SHUTDOWN_DRAIN_BUDGET_MS, budgetMs: SHUTDOWN_BUDGET_MS })
+      } catch (err) {
+        trace.step('farm-error', { message: messageOf(err) })
+      }
+      trace.step('farm-disposed')
       // …and the plugin-wide commit layer (one committer per repository).
-      repos.dispose()
+      try { repos.dispose() } catch (err) { trace.step('repos-error', { message: messageOf(err) }) }
+      trace.step('repos-disposed')
+      trace.done()
     })()
   }, 'dsh-tiddlywiki: host teardown')
 }

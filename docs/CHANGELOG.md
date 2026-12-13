@@ -6,6 +6,14 @@
 
 ## 最近版本（详细）
 
+- **v0.36.6**（2026-12-13）：**给退出收尾装上"归因时间线"，并把我们这半边再压到 1.8s**（v0.36.3 的修复在作者的机器上仍不够：重试后依旧报同一条失败）。
+- **这次的报错原文**：`desktop update: Host did not complete graceful task teardown (exit 0, signal null, shutdown acknowledged false, graceful deadline exceeded false)`。读法：宿主**以 0 退出**、没被信号杀、10 秒内退出（`graceful` 为 true），但**从未发出 `shutdown-complete`**。这条签名只对应 DSH 的两个分支：① `createProcessShutdown` 的 **5s 兜底**到点 `process.exit(0)`；② **某个 disposer 抛异常** ⇒ 同一函数立刻 `forceExit(0)`。两者症状完全一样，而宿主在 `stopping` 状态下**不写崩溃日志**，所以插件侧过去无法自证。
+- **新增耐久时间线**：`$DSH_HOME/dsh-tiddlywiki/shutdown-trace.jsonl`（`flush:true`，`process.exit()` 也留得下），逐步记录 `start → startup-settled → commit-settled → plugin-disposers → farm-disposed → repos-disposed → done`，每步都有 `*-error` 分支。**判读**：最后一条是 `done` ⇒ 我们的收尾跑完了（超时在别的插件）；停在某步 ⇒ 卡在那；出现 `*-error` ⇒ 那步抛了。文件超 128KB 自动清空。
+- **我们这半边再收紧**：总预算 2000 → **1200ms**，启动竞速 400 → **200ms**，git 提交 600 → **400ms**，单库快排干 1000 → **600ms**（最坏 ≈1.8s，给同一棵树上的其它插件留 3.2s）。
+- **补上一个真实的漏点**：cordis 的 `fiber.dispose()` 会 await 插件注册的**每一条** effect disposer，它们与我们自己的 teardown effect 是**并列**的——剪藏桥的 `server.close()` 只要还有一个 keep-alive 连接没断就不结算，整棵树于是超时，而报错只会说"没有 ack"。现在**每一条辅助 disposer 都套上 `SHUTDOWN_EFFECT_BUDGET_MS`（300ms）硬上限并留痕**。
+- **每一步都 try/catch**：任何一步抛异常都会让 DSH 立刻 `forceExit(0)`（症状与超时相同），所以收尾链路里**不允许有裸露的 await**。
+- **守门**：`verify-shutdown-budget.mjs` 8 → **10 条**（新增「时间线节点齐全 + 每一步都有 error 分支」「辅助 disposer 有上限且留痕」）。
+
 - **v0.36.5**（2026-12-13）：**把 `engines.dsh` 放宽到 `>=0.2.1-rc.3 <0.4.0`**，让插件能留在 DSH **0.3.x** 上（作者要在 0.3.0-rc.1 上验证「桌面端安装更新」的修复，而上界 `<0.3.0` 会让插件被宿主直接跳过、知识库入口消失）。
 - **核对方法（只读，逐项查 0.3.0-rc.1 的 npm 包与它自带的升级指南）**：
   - **工具注册**：`@deepseek-ai/dsh-tools@0.3.0-rc.1` 的 `ToolsService` 仍 `implements ToolRegistry`，`register(tool: ToolDefinition): () => void` **签名不变**（`lib/types/index.d.ts:77`）。被移除的只是 `register(tool, { when })` 这类**条件注册** API 与 `resolve()/executable()/definitions()/schemas()`——我全仓 grep 过：我们从没调用 `tools.get/getAll/execute/setRoot`，只用 `register`，**零影响**。
@@ -56,19 +64,11 @@
 - **客户端小修**：错误/重试清 `dataset.loaded`，切 URL 清 pending hash 定时器；标签建议切库即清空；侧边栏 `/status` 失败不再当零库；搜索/最近/标签/批量卡区分加载失败与实际为空；`ui-config` 的回退文案延迟到读取时求值；图标选择器重复打开会关闭旧监听。
 - **守门**：`verify-client-i18n`（472 键）、`verify-tools`、`verify-audit-fixes`、`verify-wiki-farm`、`verify-wiki-farm-boot`、`verify-wiki-switch`、`verify-session-scope`、`verify-write-policy`、`verify-git-multi-sync`、`selftest` 等均通过；`selftest` 新增「拆分过滤器不得读出配置」回归。`verify-package-contents` 在本机因缺少 npm 无法生成发布包清单而未能完整执行（与代码无关）。
 
-- **v0.35.0**（2026-11-06）：**对齐 DSH 0.2.2-rc.1（当时 npm `latest`）的契约审计与两批落地**。先说结论：17 个工具、5 个宿主挂点（`tools` / `systemPrompt.section` / `commands` / `skills` / `webServer`）、6 个客户端座位**一个都没有被破坏**——`ToolDefinition`、`ToolOutputDefinition`、`json-schema.js`（出口校验器）、`dsh-commands`、`dsh-skill` 两版**字节相同**，座位表 103 → 109 **零删除**。所以这一版没有"修 bug"，全是"跟上前进 + 用上新能力"。
-- **A：契约与元数据校准**。① `engines.dsh` 从 `>=0.2.1-rc.3` 改成 `>=0.2.1-rc.3 <0.3.0`——0.2.2 的 `dsh-app-boot` 会**真校验**它（`engines.dsh` 一旦存在，`peerDependencies` 就被完全忽略），没有上界等于对未来任何破坏版都声明兼容；下限**故意不抬到 0.2.2**：图标/右键菜单都是可选座位，老宿主上静默跳过、别的功能一切照旧。② 插件卡展示元数据补齐：`locale/{zh,en}.json` 只放 `meta.title`/`meta.description`（插件管理页在不激活插件的前提下读它），包根 `icon.svg` 走 `exports["./icon"]`；⚠️ 两样都必须同时在 `exports` 里开出来才生效（宿主用 Node ESM 解析器读，没导出就静默当"没有"）。③ 设置页导航拿到自己的图标：新座位 `settings.section.icon`（0.2.2 才有，`{id, order}` + `{size, active}`；与 `settings.section` **同一个 id**，宿主按 `only: row.id` 精确匹配、卸载即回落默认齿轮）——为此把 id/order 抽成 `SETTINGS_SECTION_ID` / `SETTINGS_SECTION_ORDER` 常量，改一个忘一个会静默失效。
-- **B：会话右键菜单「绑定本会话知识库」**（此前只能靠输入框左侧那个下拉）。用 0.2.2 的 `contextMenus` 服务注册一个 `target: 'session'` 的 provider（`resolve` 返回父项 + 可见库子项 + 「跟随默认库」），**不是**占用 `contextMenu.content` 的 key——那个座位的 key 是 target.kind，占 `'session'` 会**顶掉工作区自己的菜单内容**（`replaceRisk: shadows-shipped-ui`）。三条硬约束：解析器**全程同步**（宿主对 Promise 有 1000 ms 竞速预算，超时它会自己弹失败 toast）、可见库 ≤1 时返回 `[]`（单库安装没有"绑定"可言）、以及 `contextMenus` **只能 `ctx.get()` 可选读、绝不能进 `dsh.client.inject`**（进去就等于"没有该服务的宿主上整个插件不加载"）。切库动作抽成 `client/session-wiki.ts` 一份实现，与 composer 选择器共用（选择器那 30 行内联 POST 一并删掉）。
-- **顺手修掉的两处真问题**：① `verify-dsh-contract.mjs` 的工具视图切片用 `'] as const'` 当右界，而真实声明是 `: readonly string[] = [`——该子串不存在，`indexOf` 返回 **-1**，切片一路吃到文件尾（当前计数正确纯属巧合）；② 采集器只认 `name: '…'` 字面量，而 `sidebar.right.tab.document` 写在 `tid-parse.ts` 的常量里跨文件传递 ⇒ **v0.33.1 出事的那个 keyed 子槽从来没被守门覆盖过**。现在改成两段式（先建"值带点的字符串常量"表、按目录聚合，再解析 `name: <字面量|常量>`），并加一条**点名断言**——因为总数下限抓不住它：加完新座位是 8 个，常量解析失效会掉回 7，下限 7 照样绿（实测）。
-- **清理一个从未发布过的版本号**：全仓 41 处注释写 `v0.30.66`，而 CHANGELOG 从 v0.30.65 直接跳到 v0.31.0、git tag 也没有它。`git log -S` 逐条核对后**全部属于 v0.31.0 那批**，已统一改正（含 `rightbar-tab.ts` 两处、`sdk.ts` 的出口 schema、`/note` 与 skill 内存注册）——留着它，下次考古会找不到任何东西。
-- **一处行为变化（改善）**：`wiki-scope.ts` 原本把**失败**的 `/session/wiki` 读也写进 15 s 缓存，一次网络抖动会让"本会话作用域"15 秒内被当成"没有作用域"；现在只缓存真实答案，失败下次立刻重试。
-- **守门**：新增 `scripts/verify-context-menu.mjs`（进 `verify:unit`，12 条：可选读法不进 inject、有界重试、resolver 无 await/fetch、预热是 fire-and-forget、单库早退、只取 `agentVisible`、切库只有一份实现、分区与图标共用 id 常量、图标不传 label 且 `{size, active}` 只改描边、`locale/*.json` 只放 meta、`icon.svg` 在 256 KiB 内）；`verify-dsh-contract.mjs` 降低限 7 → 8 并加点名断言；`verify-package-contents.mjs` 把 `locale/{zh,en}.json` 与 `icon.svg` 列入必需（漏了不报错，只会让插件卡静默退回英文描述与默认图标）；`verify-wiki-focus.mjs` 的两条切库规则**原样**跟到 `session-wiki.ts`（不放宽）。反向验证：5 次注入（resolver 加 await / `contextMenus` 塞进 inject / 单库阈值改 ≤0 / 图标 id 改回硬编码 / 选择器自己再 POST）全部精确变红。
-- **刻意没做的**：① 「选中聊天文字 → 存成笔记」——0.2.2 只有**用户气泡**和 **reasoning 正文**带 `data-text-interaction-source`，助手 Markdown 正文没有，做了会有"有时候能选中、有时候不能"的观感，留待后续；② `contextMenu.icon`——宿主实现传 `{icon}`、契约目录写 `{key, src?}`，两者矛盾，菜单行没图标不会坏，所以不赌；③ `ToolRegistrationOptions.when`——省的那点声明 token 抵不上"工具声明与注入提示词不一致"的风险；④ `/tw/*`、`/upload`、`/render` 改 `WebResource`——它以 Fetch 语义只答 GET/HEAD，而 TW 写操作要 PUT/DELETE，`/session/wiki` 还是 GET+POST 同路径。
-
-## 历史版本（一句话，160 条，新的在上）
+## 历史版本（一句话，161 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.35.0 | 2026-11-06 | 对齐 DSH 0.2.2-rc.1 的契约审计与两批落地（engines 加上界、插件卡元数据、`settings.section.icon`、会话右键「绑定本会话知识库」、`verify-dsh-contract` 假绿修复）|
 | v0.34.1 | 2026-11-06 | `tiddlywiki_search` 支持纯标签筛选（issue #1：此前崩 `reading 'split'`、修掉后又被空 query 判成 0 条、回执还把 `undefined` 交回宿主）|
 | v0.34.0 | 2026-10-27 | 移除「发布到微信公众号」整块（三条 /wechat/* 路由 + wechat.* 配置 + opencli spawn 链 + 随之没人用的 seed gate 机制），已写进 wiki 的内容不代删 |
 | v0.33.4 | 2026-10-26 | 四路只读审计修复批（trashbin 恢复丢标签、写侧缺 isBlockedProxyTitle、MutationLock.end() 无所有权校验、多库链接正则漏 /tw/<id>/、一堆确定缺陷与死代码）|
