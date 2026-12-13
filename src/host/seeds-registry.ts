@@ -26,8 +26,7 @@ import { seedUiStyles, unseedUiStyles, UI_STYLE_ITEMS, UI_STYLES_MARKER_TITLE } 
 import { seedMenubarTheme, unseedMenubarTheme, MENUBAR_THEME_TIDDLER, MENUBAR_THEME_MARKER_TITLE, MENUBAR_THEME_TEXT } from './seed-menubar-theme.ts'
 import { seedClipBridge, unseedClipBridge, CLIP_BRIDGE_DOC_TITLE, CLIP_BRIDGE_MARKER_TITLE, CLIP_BRIDGE_DOC_TEXT } from './seed-clip-bridge.ts'
 import { seedRenderRoute, RENDER_PLUGIN_TITLE, RENDER_MARKER_TITLE, RENDER_BUNDLE_TEXT } from './seed-render.ts'
-import { TW_WEB_HOST_TIDDLER, TW_WEB_HOST_DEFAULT } from './config.ts'
-import { TW_PROXY_PATH } from './wiki.ts'
+import { TW_WEB_HOST_TIDDLER, TW_WEB_HOST_DEFAULT, TW_WEB_HOST_RELATIVE } from './config.ts'
 import type { SeedContext, SeedDef, SeedRunResult, SeedStatus } from './seeds.ts'
 
 
@@ -40,7 +39,10 @@ import type { SeedContext, SeedDef, SeedRunResult, SeedStatus } from './seeds.ts
  */
 export function isOurProxyBase(value: string | undefined): boolean {
   if (typeof value !== 'string') return false
-  return /^\/dsh-tiddlywiki\/tw\/(?:[a-z0-9][a-z0-9._-]{0,63}\/)?$/.test(value.trim())
+  const text = value.trim()
+  // v0.36.9: ./（文档相对基址）也是我们写的，升级时必须能替换掉旧值。
+  if (text === TW_WEB_HOST_RELATIVE) return true
+  return /^\/dsh-tiddlywiki\/tw\/(?:[a-z0-9][a-z0-9._-]{0,63}\/)?$/.test(text)
 }
 
 export const presentOf = (ctx: SeedContext, title: string): Promise<boolean> =>
@@ -339,7 +341,8 @@ export const SEED_DEFS: SeedDef[] = [
         // deliberately customised base as「缺失」and invited the settings page's
         // 「重新初始化」to overwrite it. A failure propagates to checkAllSeeds,
         // which reports「检查失败」instead of a bogus missing state.
-        const desired = ctx.proxyBase ?? TW_PROXY_PATH
+        // v0.36.9：写文档相对基址 ./，网页版与桌面版（直接打子进程）都对。
+        const desired = TW_WEB_HOST_RELATIVE
         const current = (await ctx.client.get(TW_WEB_HOST_TIDDLER))?.text?.trim()
         const present = typeof current === 'string' && current.length > 0 && current !== TW_WEB_HOST_DEFAULT
         const detail = !present
@@ -357,7 +360,8 @@ export const SEED_DEFS: SeedDef[] = [
           // "missing" (that would overwrite a user's custom base).
           const tiddler = await ctx.client.get(TW_WEB_HOST_TIDDLER)
           const current = tiddler?.text?.trim()
-          const desired = ctx.proxyBase ?? TW_PROXY_PATH
+          // v0.36.9：写文档相对基址 ./，网页版与桌面版（直接打子进程）都对。
+        const desired = TW_WEB_HOST_RELATIVE
           // Non-force keeps the ensure semantics: write only when the value is
           // missing, still TW's own legacy default, or a proxy base WE wrote for
           // a DIFFERENT wiki (v0.28.0: with several knowledge bases each one needs

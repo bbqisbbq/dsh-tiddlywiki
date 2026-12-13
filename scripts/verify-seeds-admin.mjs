@@ -174,7 +174,8 @@ try {
   run = await post(`${base}${ROUTE_PREFIX}/admin/seeds/remove`, { id: 'tw-web-host' })
   console.log('remove core tw-web-host:', run.status, JSON.stringify(run.json))
   if (run.status !== 400 || run.json?.ok !== false) throw new Error('core seed remove must 400')
-  if ((await clientRef.get('$:/config/tiddlyweb/host'))?.text !== TW_PROXY_PATH) throw new Error('core tw-web-host must survive remove attempt')
+  // v0.36.9：基址是**文档相对**的 ./（网页版与桌面直连子进程都成立）。
+  if ((await clientRef.get('$:/config/tiddlyweb/host'))?.text !== './') throw new Error('core tw-web-host must survive remove attempt (document-relative base ./)')
   // Remove-all removes every non-core seed (optional + starter + gated), keeps
   // the core ones.
   run = await post(`${base}${ROUTE_PREFIX}/admin/seeds/remove`, {})

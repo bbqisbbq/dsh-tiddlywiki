@@ -23,6 +23,22 @@ export const CONFIG_TIDDLER = '$:/plugins/dsh-tiddlywiki/config'
 
 /** TW frontend API base tiddler, pointed at the same-origin DSH proxy. */
 export const TW_WEB_HOST_TIDDLER = '$:/config/tiddlyweb/host'
+/**
+ * 写进 `TW_WEB_HOST_TIDDLER` 的值（v0.36.9）。
+ *
+ * 必须是**相对当前文档目录**的形式，因为同一个 TW 子进程会被两种文档嵌入：
+ *
+ *   · 网页版：文档在 `/dsh-tiddlywiki/tw/<id>/`（同源代理）→ `./recipes/…`
+ *     解析成 `/dsh-tiddlywiki/tw/<id>/recipes/…` ✅
+ *   · 桌面版：文档在 TW 子进程自己的回环 origin `http://127.0.0.1:<port>/`
+ *     → `./recipes/…` 解析成 `http://127.0.0.1:<port>/recipes/…` ✅
+ *
+ * 旧值（绝对路径 `/dsh-tiddlywiki/tw/<id>/`）只在"文档也由代理提供"时成立；
+ * v0.36.8 把桌面端 iframe 改指子进程后，它拼出的
+ * `http://127.0.0.1:<port>/dsh-tiddlywiki/tw/<id>/recipes/…` 在子进程上不存在
+ * ⇒ TW 报 `Sync error while processing save of '$:/StoryList': 404`。
+ */
+export const TW_WEB_HOST_RELATIVE = './'
 
 /** The legacy default TW host value this plugin replaces with the proxy. */
 export const TW_WEB_HOST_DEFAULT = '$protocol$//$host$/'

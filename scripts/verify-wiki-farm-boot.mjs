@@ -107,12 +107,12 @@ try {
     assert.notEqual(a.status().pid, b.status().pid, '必须是两个进程')
   })
 
-  await test('每个库都被单独播种，且各自指向**自己的** /tw/<id>/ 基址', async () => {
+  await test('每个库都被单独播种，基址是**文档相对**的 ./（网页与桌面两种嵌入都成立，v0.36.9）', async () => {
     for (const id of ['a', 'b']) {
       const tiddler = await clientOf(id).get('$:/config/tiddlyweb/host')
       assert.ok(tiddler !== undefined, `知识库 ${id} 必须被 seed 上同源代理基址`)
-      assert.equal(tiddler.text.trim(), `/dsh-tiddlywiki/tw/${id}/`,
-        `知识库 ${id} 的基址必须带自己的 id —— 否则它的编辑器会打到别的库（页面显示 A、读写 B）`)
+      assert.equal(tiddler.text.trim(), './',
+        `知识库 ${id} 的基址必须是文档相对 ./ —— 写死 /tw/<id>/ 会让桌面端（iframe 直连子进程）拼出 404 的 API URL`)
     }
   })
 

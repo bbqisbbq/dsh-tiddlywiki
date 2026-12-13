@@ -6,6 +6,11 @@
 
 ## 最近版本（详细）
 
+- **v0.36.9**（2026-12-14）：**修 0.36.8 引入的回归 —— 桌面端打开 wiki 报 `Sync error while processing save of '$:/StoryList': 404`**。
+- **根因**：`$:/config/tiddlyweb/host`（TW 用它拼**所有** API URL）被 seed 成绝对路径 `/dsh-tiddlywiki/tw/<id>/`。这在"文档也由 DSH 代理提供"时成立（网页版），但 0.36.8 让桌面端 iframe 直连 **TW 子进程自己的 origin**，于是 TW 把保存请求拼成 `http://127.0.0.1:<twport>/dsh-tiddlywiki/tw/<id>/recipes/…` —— 子进程上没有这个路径 ⇒ 404（读得到、写不了）。
+- **改法**：seed 值改成**文档相对基址 `./`**（`TW_WEB_HOST_RELATIVE`）。同一个值在两种嵌入下都正确：网页版文档在 `/dsh-tiddlywiki/tw/<id>/` → `./recipes/…` 仍走代理；桌面版文档在 `http://127.0.0.1:<port>/` → `./recipes/…` 直连子进程。`isOurProxyBase()` 同时把 `./` 认作"我们写的值"，老库升级时会被自动替换。
+- **守门**：`selftest`、`verify-seeds-admin`、`verify-wiki-farm-boot` 的期望值同步改为 `./`（`verify-wiki-farm-boot` 的用例名也从「各自 /tw/<id>/」改成「文档相对」）。
+
 - **v0.36.8**（2026-12-14）：**桌面端知识库面板的「一劳永逸」修法 —— 内嵌的 TW 改指向该库 TW 子进程自己的回环 origin，并把整套「绝对孪生」旧机制删干净**。
 - **为什么 0.36.7 不够**：0.36.7 让插件路由声明 `auth: 'anonymous'`，无凭据请求确实 200 了，但桌面壳的页面源是 `dsh-app://app`，而 `dsh-client-connection` 的请求信任围栏（`api-request-trust.ts`）**在凭据之前**就按 `Origin` / `Sec-Fetch-Site` 判定，**连匿名路由也回 403 `forbidden`**（实测：`Origin: dsh-app://app` → 403；同源 Origin → 200）。同时 TiddlyWiki 的 `tiddlywebadaptor.js` 只在 `http(s)` 文档里注册同步适配器 —— 于是"指向宿主代理"必被围栏拦、"指向 dsh-app: 自身"必只读，两头都堵。
 - **修法**：桌面端（页面非 http(s)）把 iframe 指向 **该库 TW 子进程自己的回环 origin**（`status.url` / 新增的 `wikis[].url`）：那是另一个服务器、宿主不参与（无围栏），文档协议是 http（同步适配器正常加载），TW 的 REST 与文档同源。http(s) 页面照旧用相对代理路径（同源、带鉴权、过 `isBlockedProxyTitle` 等守卫）。
@@ -57,16 +62,11 @@
 - **顺带修掉的闪烁**：位置配置读回来之前**不插入**行（`/status` 往返实测 300–400ms），否则选 `hidden` 的人会先看到行闪一下再消失。
 - **守门**：新增 `scripts/verify-sidebar-placement.mjs`（进 `verify:unit`，10 条：rc.5 结构下锚点不得塌成 null、老结构（按钮是直接子元素）同样落到会话列表前、无按钮时退回 logoRow、同族行不当锚点、bottom 锚点=foot 且不漂、值归一化永不回落 hidden、放置必须走 `placementAnchor()`（反向断言 `button.nextElementSibling` / `base.nextElementSibling` 不许回来，源码先剥注释，否则注释自己会满足断言）、hidden 短路排在放置之前、挂载先读配置、设置页三档 + i18n 键齐备）。
 
-- **v0.36.1**（2026-12-01）：**重写注入提示词里的「先查再答」—— 它此前只在"提问"式请求上生效，真实任务不生效**。作者再报「新会话不主动查 wiki」（例：让它导出腾讯云数据，第一步本该先搜既有的连接信息）。
-- **实测（不是推测）**：逐会话解压 `~/.dsh/sessions/**/session.v4.jsonl.zstd` 统计，剔掉 ralph / 定时任务的机器人会话后：首调即 `tiddlywiki_*` 的比例 9–10 月 19% / 31% → 11 月 **4%**。2026-12-01 那个「导出腾讯云服务器上的所有文章清单」会话共 67 次工具调用，**第 38 次**才第一次 `tiddlywiki_search`，且是在**写**笔记那一步；开头两次用的是 DSH 自带的 `session_search`。而 wiki 里正躺着带 `credential` 标签的《腾讯云 x03 生产环境运维手册》。
-- **注入没坏**：该会话 `system/message` 里逐字可查这段文本，`/admin/prompt` 也报 `enabled:true`。坏的是措辞 —— 旧版写的是「**问题**可能已沉淀成笔记（项目背景 / 历史决策 / 之前记过的）→ 先 search」，把触发条件收窄成「答不上来」：导数据 / 连服务器 / 改代码这类"活儿"不是"问题"，模型不认为命中。再加上上下文里还有 skill 目录（含整套 `thcli-*` 腾讯云技能）、AGENTS.md、200+ 工具，一条带"可能"的答题规则抢不到注意力。
-- **改法**：换成无条件的「### 第 0 步：先搜 wiki 再动手」，**点名触发类**（要连服务器 / 数据库 / 云账号、要密钥密码、要动某个项目 / 域名 / 仓库、要接着做"之前那件事"），并写明成本不对称（一次检索很便宜，凭记忆从零试错最贵）。slim 1390 → **1498** 字符，`SLIM_BUDGET` 1470 → 1550。
-- **守门**：`verify-prompt.mjs` 新增「『先搜再动手』是开工规则」用例（无条件措辞 + 三类触发词 + 成本不对称，外加一条**反向**断言：不得退回「问题可能已沉淀成笔记」）；预算上调的理由写进脚本注释。
-
-## 历史版本（一句话，163 条，新的在上）
+## 历史版本（一句话，164 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.36.1 | 2026-12-01 | 注入提示词的「先查再答」重写成无条件「第 0 步：先搜 wiki 再动手」（旧措辞只在提问式请求上生效，实测首调即 wiki 比例掉到 4%）|
 | v0.36.0 | 2026-11-16 | 对齐 DSH 0.2.2-rc.3：消息内 `tid`/`tiddlywiki` 代码块就地渲染（`conversation.chat.markdown.fence`），并修 `verify-dsh-contract` 的座座位目录解析假绿 |
 | v0.35.1 | 2026-11-13 | 代码审计修复批次（48 项）：render 命名空间封锁、写侧守卫、`ConfigStore` 缓存、会话作用域唯一临时名、`WikiServer` 启动竞态、设置页基线刷新等 |
 | v0.35.0 | 2026-11-06 | 对齐 DSH 0.2.2-rc.1 的契约审计与两批落地（engines 加上界、插件卡元数据、`settings.section.icon`、会话右键「绑定本会话知识库」、`verify-dsh-contract` 假绿修复）|

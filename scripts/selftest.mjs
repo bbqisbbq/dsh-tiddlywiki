@@ -794,10 +794,10 @@ try {
   // replaced, a user override kept.
   await runSeedById({ client: api }, 'tw-web-host', false)
   const hostTid = await api.get(TW_WEB_HOST_TIDDLER)
-  assert(hostTid?.text === TW_PROXY_PATH, `tiddlyweb/host points at the same-origin proxy (${JSON.stringify(hostTid?.text)})`)
+  assert(hostTid?.text === './', `tiddlyweb/host is the document-relative base (${JSON.stringify(hostTid?.text)})`)
   await api.put({ title: TW_WEB_HOST_TIDDLER, text: '$protocol$//$host$/', type: 'text/plain', tags: [] })
   await runSeedById({ client: api }, 'tw-web-host', false)
-  assert((await api.get(TW_WEB_HOST_TIDDLER))?.text === TW_PROXY_PATH, 'legacy default host replaced by the proxy path')
+  assert((await api.get(TW_WEB_HOST_TIDDLER))?.text === './', 'legacy default host replaced by the document-relative base')
   await api.put({ title: TW_WEB_HOST_TIDDLER, text: 'https://custom.example/', type: 'text/plain', tags: [] })
   await runSeedById({ client: api }, 'tw-web-host', false)
   assert((await api.get(TW_WEB_HOST_TIDDLER))?.text === 'https://custom.example/', 'custom tiddlyweb/host override is honored')
@@ -1389,13 +1389,13 @@ try {
   assert((await seedApi.get(TW_WEB_HOST_TIDDLER))?.text?.trim() === 'https://example.com/', 'custom host override survives non-force run')
   // 2) force rewrites even a custom host (settings-page 重新初始化).
   const hostForce = await runSeedById(seedCtx, 'tw-web-host', true)
-  assert(hostForce.length === 1 && hostForce[0].ok && hostForce[0].wrote, 'tw-web-host force rewrites the proxy host')
-  assert((await seedApi.get(TW_WEB_HOST_TIDDLER))?.text?.trim() === TW_PROXY_PATH, 'tw-web-host force restored the proxy path')
+  assert(hostForce.length === 1 && hostForce[0].ok && hostForce[0].wrote, 'tw-web-host force rewrites the host base')
+  assert((await seedApi.get(TW_WEB_HOST_TIDDLER))?.text?.trim() === './', 'tw-web-host force restored the document-relative base')
   // 3) legacy default host is repaired by non-force.
   await seedApi.put({ title: TW_WEB_HOST_TIDDLER, text: '$protocol$//$host$/', type: 'text/plain', tags: [] })
   const hostRepair = await runSeedById(seedCtx, 'tw-web-host', false)
   assert(hostRepair.length === 1 && hostRepair[0].ok && hostRepair[0].wrote, 'tw-web-host non-force repairs the legacy default host')
-  assert((await seedApi.get(TW_WEB_HOST_TIDDLER))?.text?.trim() === TW_PROXY_PATH, 'legacy host repaired to the proxy path')
+  assert((await seedApi.get(TW_WEB_HOST_TIDDLER))?.text?.trim() === './', 'legacy host repaired to the document-relative base')
 
   // 反初始化 (removeSeedById, v0.15.0): optional seeds delete their tiddlers
   // + markers; core seeds are protected; unknown ids are reported.
