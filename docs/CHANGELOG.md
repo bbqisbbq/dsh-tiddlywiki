@@ -8,8 +8,9 @@
 
 - **v0.36.4**（2026-12-13）：**只抬版本号，代码与 v0.36.3 完全一致** —— v0.36.3 被 npm 收进了**暂存区**。
 - **发生了什么**：`npm publish` 回执是 `+ dsh-tiddlywiki@0.36.3`（退出码 0），但 registry 上查不到它（`npm view` 与该版本的 tarball URL 都 404），再发同版本报 `E409 Conflict — Cannot publish over previously staged version "0.36.3"`。npm 的**暂存发布（staged publish）**：granular token 的"bypass 2FA"能力正在被收紧（2027-01 关停直发），用它 publish 只进暂存区，必须有人工 2FA 的"存在性证明"才上线；CLI 的 `+ pkg` 只代表"已受理，处理中"。
-- **为什么不原地重发**：同一个版本号**不能**再发布（暂存的也不行），所以只能抬 patch。这也是本仓库第二次栽在这上面（上一次是 v0.30.64）。
-- **教训（已写进 wiki「坑与解法」）**：发版判据永远是 **registry 上 `time[version]` 存在 + tarball `HEAD` 200**，不是 CLI 回执；真出这事用 `npm stage list <pkg>` 看暂存、`npm stage approve <stage-id>` + OTP 批准，或改用带人工 2FA 的 `npm login` 会话 / `npm publish --otp=…`。
+- **为什么不原地重发**：同一个版本号在处理期间**不能**再发布（暂存的也不行），所以只能抬 patch —— 这也是本仓库第二次栽在 npm 的暂存/处理状态上（上一次是 v0.30.64）。
+- **事后修正（22:18 实测）**：0.36.3 其实**没有**被烧掉 —— registry 的 `time` 显示它 13:40 才真正可见，而 13:38 重发时还在报 E409。「版本号被烧掉」当时是**误判**：真实现象是**处理中的版本对读侧不可见、且不可重发**，等几分钟它自己会出来。所以正确做法是「先等 + 查 registry」，bump 只在确认它真的不会再出现（例如 `npm stage list` 里有挂起、或过了很久仍 404）之后才做。
+- **教训（已写进 wiki「坑与解法」）**：发版判据永远是 **registry 上 `time[version]` 存在 + tarball `HEAD` 200**，不是 CLI 回执（`+ pkg` 只代表"已受理"）；直发被暂存时，给 token 开 bypass-2FA 或改用人工 2FA 的会话即可直接发布。
 
 - **v0.36.3**（2026-12-13）：**修「桌面端每次安装更新都失败」——根因是插件退出路径超出 DSH 给整棵插件树的 5 秒 dispose 宽限**（作者报障：桌面版更新下载完成后点安装，反复报「未能安全停止任务，更新尚未安装」）。
 - **机制（实测链路）**：桌面版安装更新 = 先停宿主。shell 发 `shutdown` → host 调 `shutdown.shutdown(0)` → `createProcessShutdown()` 给**整棵树 5 秒**，超时就 `process.exit(0)`；宿主于是发不出 `shutdown-complete`，shell 判 `DesktopHostUncleanExitError` 并弹「未能安全停止任务」。所以**插件退出慢 = 更新装不上**，而且被强杀后没来得及停的 TW 子进程会留成孤儿（继续占端口）。
