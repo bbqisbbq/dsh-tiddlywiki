@@ -317,6 +317,28 @@ function noteRules(linkBase: string): string {
 }
 
 /**
+ * Governance block: how the built-in rules relate to the user's own additions
+ * (v0.36.11, 作者 2026-12-14 的口径).
+ *
+ * THE MODEL IT MAKES EXPLICIT
+ * ---------------------------
+ * 作者对本段的设想一直是「**内置 = 兜底，自定义 = 覆盖**」：插件负责写下每个安装都
+ * 成立的默认约定，用户在自己那份 `prompt.extra` 里写本机的例外。但代码里这只是
+ * **顺序**（`extra` 追加在正文之后），从来没写成规则 —— 于是当两处都强硬时（内置
+ * 「**淘汰只由人决定**，别自行删除」vs 某库 extra 的「过期的wiki当删除则删除」），
+ * 模型没有任何依据判断后者是来覆盖前者的，常见表现是各取一半或干脆不敢动。
+ *
+ * 为什么值得占这几十个字符：它把「追加 ≠ 补充，而是覆盖」这件事从推测变成规则，
+ * 于是 ① 用户往 `extra` 里写例外时不必担心被内置正文顶回去；② 去重可以继续做下去
+ * —— 重复内置规则不再是"保险"，而是给覆盖层掺水（两处各说一半，还会随升级漂移）。
+ *
+ * ⚠️ `prompt.override` 走的是另一条路（整段取代正文），那时本块**不存在**，也不需要：
+ * 用户已经自己写了全部规则。
+ */
+const PRECEDENCE_RULES = `### 规则优先级
+- 以上是默认约定（兜底）；本段末尾若还有用户追加的约定，两者冲突时**以追加的为准**。`
+
+/**
  * Governance blocks that MUST survive in every mode — exported so
  * `scripts/verify-prompt.mjs` can assert a re-write never silently drops one.
  */
@@ -332,7 +354,9 @@ export const PROMPT_GOVERNANCE_BLOCKS: readonly string[] = governanceBlocks(note
  * caught exactly that when `READ_RULES` was added.
  */
 function governanceBlocks(notes: string): string[] {
-  return [READ_RULES, LIFECYCLE_RULES, WRITE_RULES, SYNC_RULES, notes]
+  // `PRECEDENCE_RULES` 必须在**最后**（v0.36.11）：它说的是「上面这些是默认」，
+  // 若排在中间，它会被后文的规则读成"只覆盖它之前那几条"。
+  return [READ_RULES, LIFECYCLE_RULES, WRITE_RULES, SYNC_RULES, notes, PRECEDENCE_RULES]
 }
 
 

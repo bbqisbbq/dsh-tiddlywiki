@@ -99,6 +99,12 @@ const full = buildPromptText({ mode: 'full', tools })
  * 而不是逐字追着当前字数跑（追着跑的话，下一次正当加规则就得先改两处）。
  * "从提示词删 ≠ 丢了"照旧由下面「委派的规则必须在 schema 里」兜住：`offset` 与
  * `keep-local` 已加进那份清单（schema 里必须在，提示词里必须在不到），两处一起删立刻红。
+ *
+ * 1441 → 1498（v0.36.11）：**唯一一次"加回去"**，加的是元规则 ——「以上是默认约定
+ * （兜底）；本段末尾若还有用户追加的约定，两者冲突时以追加的为准」。作者 2026-12-14
+ * 的口径是「内置 = 兜底，自定义 = 覆盖」，而实现里这只是**顺序**（`extra` 追加在正文后），
+ * 两处都写强硬祈使句时模型没有任何依据判覆盖。这 57 字符买的是**所有**后续 extra 冲突的
+ * 判据，不是某一条规则 —— 因此算"别长回工具手册"以外的那类，预算不下调（余量 52）。
  */
 const SLIM_BUDGET = 1550
 
@@ -281,6 +287,36 @@ test('提示词必须留住的约定（v0.24.0 立、v0.29.0 收敛到"只有它
 test('enabled=false → 不产生任何文本（不注册空 section）', () => {
   assert.equal(buildPromptText({ enabled: false, tools }), '')
   assert.equal(buildPromptText({ enabled: false, override: 'x', extra: 'y', tools }), '')
+})
+
+/**
+ * v0.36.11 —— 「内置兜底 / 自定义覆盖」必须写成**规则**，而不只是**顺序**。
+ *
+ * 作者 2026-12-14 的口径：内置正文是每个安装都成立的默认，用户那份 `prompt.extra`
+ * 是本机例外、**覆盖**前者。但实现里这只是「extra 追加在正文之后」——两处都写成
+ * 强硬祈使句时（内置「淘汰只由人决定」vs 某库 extra「过期的 wiki 该删就删」），
+ * 模型没有任何依据判断后者是覆盖，实测表现是各取一半或干脆不动。
+ *
+ * 三条断言各管一件事：① 声明本身在场；② 冲突判据写成"以追加的为准"（不是含糊的
+ * "两者结合看"）；③ 它必须排在用户文本**之前**——排在后面就管不到自己前面的话，
+ * 也就退化成一句废话。
+ */
+test('规则优先级（v0.36.11）：内置是兜底、追加的覆盖它，且声明必须排在追加文本之前', () => {
+  for (const [label, text] of [['slim', slim], ['full', full]]) {
+    assert.match(text, /规则优先级/u, `${label} 必须声明规则优先级`)
+    assert.match(text, /兜底/u, `${label} 必须说明内置规则是兜底`)
+    assert.match(text, /以追加的为准/u, `${label} 必须写明冲突时以用户追加的约定为准`)
+  }
+  // 顺序：声明在追加文本之前（否则它管不到自己后面的话）。
+  const withExtra = buildPromptText({ mode: 'slim', extra: '【本机例外】过期的 wiki 该删就删。', tools })
+  assert.ok(withExtra.includes('【本机例外】'), '加的样例必须真的进了文本')
+  assert.ok(
+    withExtra.indexOf('以追加的为准') < withExtra.indexOf('【本机例外】'),
+    '优先级声明必须排在用户追加文本之前',
+  )
+  // 结构：它必须是**最后一个**治理块（排中间会被读成"只覆盖它之前那几条"）。
+  const last = PROMPT_GOVERNANCE_BLOCKS[PROMPT_GOVERNANCE_BLOCKS.length - 1]
+  assert.ok(last.includes('规则优先级'), '优先级块必须排在治理块的最后')
 })
 
 test('extra 永远追加、override 取代内置正文但保留 extra', () => {
