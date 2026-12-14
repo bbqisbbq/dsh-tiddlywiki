@@ -230,10 +230,15 @@ const WRITE_RULES = `### 写入约定
  * 技能）+ AGENTS.md + 200 多个工具的上下文里几乎抢不到注意力。
  * 因此改成**无条件的第 0 步**并点名触发类（连服务器/数据库/云账号、密钥密码、
  * 项目/域名/仓库、"之前那件事"）：这个措辞的判据是「开工前」而不是「答不出」。
+ *
+ * v0.36.10 — 第二行结尾的「，超长会分页、按回执里的 offset 续读」删掉：
+ * `tiddlywiki_get` 的 description 与 `offset` 参数说明各写了一整遍（连 12000/80000
+ * 的上下限都有），这一句是第三遍。留下的「读整篇用 tiddlywiki_get」是唯一只有它
+ * 能说的话（哪只手读整篇），因此保留。
  */
 const READ_RULES = `### 第 0 步：先搜 wiki 再动手
 - **任何任务开工前先 \`tiddlywiki_search\`**，不是"想不起来才搜"：凡是要连服务器/数据库/云账号、要密钥密码、要动某个项目/域名/仓库、要接着做"之前那件事"，先搜既有上下文（连接信息、运维手册、既往方案、踩坑）。搜不到再自己摸，一次检索很便宜，凭记忆从零试错最贵。
-- 概念与历史决策同样先搜；命中不足再放宽词或换 tag/field，读整篇用 \`tiddlywiki_get\`，超长会分页、按回执里的 offset 续读。`
+- 概念与历史决策同样先搜；命中不足再放宽词或换 tag/field，读整篇用 \`tiddlywiki_get\`。`
 
 /**
  * Governance block: 时效 / 去重 / 不写流水账 (v0.31.0, 作者 2026-10-26 提出)。
@@ -260,10 +265,18 @@ const LIFECYCLE_RULES = `### 时效与去重（写之前先搜，别留短命内
 - **不写流水账**：不要追加"某日改了什么"这类变更流水（git 历史里就有），只留「现在正确的做法」。运营日志/复盘/踩坑存档可按时间追加，但正文必须自带存档标记。
 - **读到就先判时效**：过期 / 被取代 / 与现状不符 → 当场更新那一处，或明确说"这条已过期、建议清理"，别照着旧内容答；被取代的写 \`superseded-by: [[新笔记]]\` + \`superseded\` 标签并**保留旧笔记**。**淘汰只由人决定**，别自行删除。`
 
-/** Governance block: the three-step git discipline + conflict recovery. */
+/**
+ * Governance block: the three-step git discipline + conflict recovery.
+ *
+ * v0.36.10 — the conflict sentence is compressed to its irreducible core. The old
+ * wording re-stated `tiddlywiki_git_resolve`'s schema almost verbatim (`files`,
+ * `strategy`, `keep-local` / `keep-remote`, "需仓库有可用远端" — 5-gram
+ * coverage 56% against that tool's description). What the schema cannot say is
+ * the ORDER: resolve first, then pull/sync again to take in the rest.
+ */
 const SYNC_RULES = `### 同步纪律
 - 开工先 \`tiddlywiki_git_sync action=pull\`，收工 \`action=sync\`。
-- pull 冲突：先 \`tiddlywiki_git_resolve files=[冲突文件] strategy=keep-local\`（保留本地）或 \`keep-remote\`，再重新 pull/sync 整合其余改动。`
+- pull 冲突：用 \`tiddlywiki_git_resolve\` 选 keep-local / keep-remote 后再 pull/sync。`
 
 /**
  * Same-origin TW proxy base the agent writes into `[标题](…)` links.

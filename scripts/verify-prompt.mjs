@@ -91,6 +91,14 @@ const full = buildPromptText({ mode: 'full', tools })
  * 改成「开工前」，并点名触发类。字数 1390 → 1498，因此预算 +80。
  * 注意这里的判断标准仍然是「别长回工具手册」：+80 全部落在**时机**这一类，没有一个
  * 字是参数或返回契约的复述（下面那条「slim 不含参数清单」仍然逐字节守着）。
+ *
+ * 1498 → 1441（v0.36.10）：只删重复，不删规则 —— `tiddlywiki_get` 的分页/offset
+ * 半句（该工具 description 与 `offset` 参数说明各有一整遍）与 `tiddlywiki_git_resolve`
+ * 的参数复述（`files` / `strategy` / `keep-local` / `keep-remote` 全在它自己的 schema
+ * 里，5-gram 覆盖 56%）各删一遍，共 −57。预算**不下调**：它守的是"别再长回工具手册"，
+ * 而不是逐字追着当前字数跑（追着跑的话，下一次正当加规则就得先改两处）。
+ * "从提示词删 ≠ 丢了"照旧由下面「委派的规则必须在 schema 里」兜住：`offset` 与
+ * `keep-local` 已加进那份清单（schema 里必须在，提示词里必须在不到），两处一起删立刻红。
  */
 const SLIM_BUDGET = 1550
 
@@ -195,9 +203,12 @@ test('委派给 schema 的规则必须在工具 description 里（从提示词�
     ['fields.type 是内容类型保留字段', '内容类型'],
     ['attach 同名默认拒绝覆盖', '默认拒绝写入'],
     ['增量内容优先 append', '增量写入'],
-    // v0.30.62：写入约定的正文压成一句「被拒后重读」，并发令牌本身只由 schema 说明。
-    ['并发令牌（写入被拒后的动作）', 'expectedModified'],
-  ]
+     // v0.30.62：写入约定的正文压成一句「被拒后重读」，并发令牌本身只由 schema 说明。
+     ['并发令牌（写入被拒后的动作）', 'expectedModified'],
+    // v0.36.10：`get` 的分页/offset 与 `git_resolve` 的冲突策略都只剩 schema 一份。
+    ['get 分页与 offset 续读', 'offset'],
+    ['git_resolve 的冲突策略取值', 'keep-local'],
+   ]
   for (const [what, needle] of delegated) {
     assert.ok(
       schemaText.includes(needle),
@@ -212,8 +223,11 @@ test('委派给 schema 的规则必须在工具 description 里（从提示词�
   const needleOf = (what) => delegated.find(([w]) => w === what)[1]
   assert.ok(!slim.includes(needleOf('工作区标签自动打')), 'slim 不该再复述工作区标记（已在 put 的 schema 里）')
   assert.ok(!slim.includes(needleOf('检索先窄后宽')), 'slim 不该再复述先窄后宽（已在 search 的 schema 里）')
-  assert.ok(!slim.includes(needleOf('并发令牌（写入被拒后的动作）')), 'slim 不该再复述并发令牌（已在 put 的 schema 里）')
-})
+   assert.ok(!slim.includes(needleOf('并发令牌（写入被拒后的动作）')), 'slim 不该再复述并发令牌（已在 put 的 schema 里）')
+   // v0.36.10 的两句：删掉的半句不得回来（回来了说明去重被撤掉，而 schema 那边也就不用看了）。
+   assert.ok(!slim.includes('超长会分页'), 'slim 不该再复述 get 的分页/offset（schema 里有两遍）')
+   assert.ok(!slim.includes('files=[冲突文件]'), 'slim 不该再复述 git_resolve 的参数（schema 里逐字都有）')
+ })
 
 test('full 的每个工具与每个参数都出现在文本里（自动生成、不会过期）', () => {
   for (const t of tools) {

@@ -14,7 +14,7 @@ import {
   WikiServer,
   TiddlyWebClient,
   ConfigStore,
-  TW_PROXY_PATH,
+  TW_WEB_HOST_RELATIVE,
   describePrompt,
   normalizePromptPreview,
   docNoteText,
@@ -156,7 +156,10 @@ try {
   console.log('force all:', run.json?.results?.map((r) => `${r.id}:${r.ok}`).join(' '))
   if (run.status !== 200 || !run.json?.results?.every((r) => r.ok)) throw new Error('force-all failed')
   const host = await clientRef.get('$:/config/tiddlyweb/host')
-  if (host?.text !== TW_PROXY_PATH) throw new Error('tw-web-host not restored by force-all')
+  // v0.36.9 起基址是**文档相对**的 `./`（网页版经代理、桌面版直连子进程都成立）；
+  // 这里原本断言旧的绝对代理路径 `TW_PROXY_PATH`，于是 v0.36.9 之后这条 e2e 必红
+  // （v0.36.10 修：改成引用同一个常量，别再手抄字面量）。
+  if (host?.text !== TW_WEB_HOST_RELATIVE) throw new Error('tw-web-host not restored by force-all')
 
   // 6. Unknown id → 400 with explicit error.
   run = await post(`${base}${ROUTE_PREFIX}/admin/seeds/run`, { id: 'nope', force: true })

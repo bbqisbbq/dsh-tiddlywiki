@@ -6,6 +6,12 @@
 
 ## 最近版本（详细）
 
+- **v0.36.10**（2026-12-14）：**注入提示词去重（slim 1498 → 1441 字符），并把原本靠 profile 补丁删掉的重复表述收回到源头**。
+- **删掉的两句（都只是复述工具 schema）**：① `tiddlywiki_get` 那句「超长会分页、按回执里的 offset 续读」—— 该工具的 description 与 `offset` 参数说明各写了一整遍（连 12000 / 80000 的上下限都有），提示词里这是第三遍；② `tiddlywiki_git_resolve` 的冲突处理把 `files` / `strategy` / `keep-local` / `keep-remote` 逐字又抄了一遍（与该工具 description 的 5-gram 覆盖 56%），现在只留 schema 表达不了的那一层 —— **顺序**：先 resolve，再 pull/sync。
+- **`prompt.extra` 同步瘦身（本机三库）**：默认库那份 473 → **215**；只留 schema 与内置正文都没有的东西（标签方案 / 语法限定 / 分库指引），分层表里唯一独有的「已验证结论别另起旁注」压成一句。「个人」「书籍」两库只去掉与内置「时效与去重」重复的段落，各自的独有句子（该记什么、大 wiki 拆小）保留。**此前这些重复句是在 profile 的 `cordis.patch.yml` 里用 `stripPhrases` 逐条删的** —— 源头干净后那几条补丁应当退休，否则"下发文本改一半、补丁删一半"。
+- **守门**：`verify-prompt.mjs` 的「委派的规则必须在 schema 里」新增两条（`offset`、`keep-local` 必须仍在 schema 里），并加反向断言（`超长会分页`、`files=[冲突文件]` 不得回到 slim）—— 从提示词删 ≠ 丢了。`SLIM_BUDGET` 不动：它守的是"别再长回工具手册"，不是逐字追着当前字数跑。
+- **顺手修掉一条从 v0.36.9 起就红的 e2e**：`verify-seeds-admin.mjs` 还在拿**旧的绝对代理路径**（`TW_PROXY_PATH`）断言 `$:/config/tiddlyweb/host`，而 v0.36.9 已把 seed 值换成文档相对基址 `./` ⇒ `npm run verify`（以及 CI 的 `verify:e2e`、`prepublishOnly`）在 `force-all` 那一步必红。现在断言改引用同一个常量（`TW_WEB_HOST_RELATIVE`，由 `index.ts` 导出），下次再换基址不会又漏一处。
+
 - **v0.36.9**（2026-12-14）：**修 0.36.8 引入的回归 —— 桌面端打开 wiki 报 `Sync error while processing save of '$:/StoryList': 404`**。
 - **根因**：`$:/config/tiddlyweb/host`（TW 用它拼**所有** API URL）被 seed 成绝对路径 `/dsh-tiddlywiki/tw/<id>/`。这在"文档也由 DSH 代理提供"时成立（网页版），但 0.36.8 让桌面端 iframe 直连 **TW 子进程自己的 origin**，于是 TW 把保存请求拼成 `http://127.0.0.1:<twport>/dsh-tiddlywiki/tw/<id>/recipes/…` —— 子进程上没有这个路径 ⇒ 404（读得到、写不了）。
 - **改法**：seed 值改成**文档相对基址 `./`**（`TW_WEB_HOST_RELATIVE`）。同一个值在两种嵌入下都正确：网页版文档在 `/dsh-tiddlywiki/tw/<id>/` → `./recipes/…` 仍走代理；桌面版文档在 `http://127.0.0.1:<port>/` → `./recipes/…` 直连子进程。`isOurProxyBase()` 同时把 `./` 认作"我们写的值"，老库升级时会被自动替换。
@@ -54,18 +60,11 @@
 - **顺带修掉的一个真 bug**：`settleWithin()` 的截止计时器最初写成 `unref()`，实测在事件循环里只剩待结算 promise 时会**永远不触发**（Node 直接空转退出，表现是"守卫根本不存在"）；现在不 `unref`——它的意义就是必须炸响。
 - **守门**：新增 `scripts/verify-shutdown-budget.mjs`（进 `verify:unit`，8 条源码级断言：预算常量与最坏耗时 ≤ 宽限−1s、teardown 三处预算接线、禁止串行 `await stopEntry`、必须 `forceKill`、默认 quick、重启路径**反向**断言不许出现 `skipThrottleWait`/`drainTimeoutMs`、`skipThrottleWait` 必须排在读节流窗之前）。`verify-wiki-farm.mjs` 新增 3 条**行为级**用例：默认快排干（不再逐库 `stop()`）、并行收尾（3×250ms 实测 <500ms）、超预算立即 `forceKill` 且运行集清空。
 
-- **v0.36.2**（2026-12-09）：**修侧边栏入口「跑到左边最下面」，并新增 `ui.sidebarEntryPosition` 让你自己选位置**（作者报障）。
-- **症状**：左侧三个库的入口行（书籍 / 个人 / 工作）掉到了侧边栏**末尾**——账户/设置行的下面，看着像被塞进了底部区域。
-- **根因（结构性，不是样式）**：入口行是 DOM 注入，锚点算的是「新建会话按钮的 `nextElementSibling`」。DSH **0.2.2-rc.5** 把该按钮包进了 `.newSessionRow`（列结构变成 `logoRow → newSessionRow → scrollRegion → footArea`），于是按钮的 `nextElementSibling` **恒为 null**，`insertBefore(entry, null)` 就是「追加到列末尾」。整条路径没有异常、没有日志，界面只是安静地挪了位置。
-- **改法**：锚点改成「**包含该按钮的根列直接子元素**」的 `nextElementSibling`（= 会话列表区），并跳过同族入口行（否则自愈轮次会拿我们的行当锚点、每轮重排一次）；没有新建会话按钮时退回 `logoRow` 之后。放置改为幂等：已在正确位置就一个 DOM 都不动。
-- **新配置 `ui.sidebarEntryPosition`**（设置页「侧边栏入口位置」三档）：`top` = 紧跟「新建会话」、会话列表之上（**默认，历史位置**）；`bottom` = 会话列表下方、设置之上；`hidden` = 不显示入口行（改用右下角「知识库」按钮或输入框左侧的库选择器）。保存后即时生效，不用刷页。**非法值一律按 `top`**——拼错不能把入口变没。
-- **顺带修掉的闪烁**：位置配置读回来之前**不插入**行（`/status` 往返实测 300–400ms），否则选 `hidden` 的人会先看到行闪一下再消失。
-- **守门**：新增 `scripts/verify-sidebar-placement.mjs`（进 `verify:unit`，10 条：rc.5 结构下锚点不得塌成 null、老结构（按钮是直接子元素）同样落到会话列表前、无按钮时退回 logoRow、同族行不当锚点、bottom 锚点=foot 且不漂、值归一化永不回落 hidden、放置必须走 `placementAnchor()`（反向断言 `button.nextElementSibling` / `base.nextElementSibling` 不许回来，源码先剥注释，否则注释自己会满足断言）、hidden 短路排在放置之前、挂载先读配置、设置页三档 + i18n 键齐备）。
-
-## 历史版本（一句话，164 条，新的在上）
+## 历史版本（一句话，165 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.36.2 | 2026-12-09 | 修侧边栏入口掉到侧边栏末尾（rc.5 把新建会话按钮包进 `.newSessionRow`，`nextElementSibling` 恒 null）+ 新增 `ui.sidebarEntryPosition`（top/bottom/hidden，非法值按 top）|
 | v0.36.1 | 2026-12-01 | 注入提示词的「先查再答」重写成无条件「第 0 步：先搜 wiki 再动手」（旧措辞只在提问式请求上生效，实测首调即 wiki 比例掉到 4%）|
 | v0.36.0 | 2026-11-16 | 对齐 DSH 0.2.2-rc.3：消息内 `tid`/`tiddlywiki` 代码块就地渲染（`conversation.chat.markdown.fence`），并修 `verify-dsh-contract` 的座座位目录解析假绿 |
 | v0.35.1 | 2026-11-13 | 代码审计修复批次（48 项）：render 命名空间封锁、写侧守卫、`ConfigStore` 缓存、会话作用域唯一临时名、`WikiServer` 启动竞态、设置页基线刷新等 |

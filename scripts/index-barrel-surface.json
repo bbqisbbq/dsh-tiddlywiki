@@ -114,6 +114,7 @@
     "TW_PROXY_PATH",
     "TW_PROXY_PREFIX",
     "TW_WEB_HOST_DEFAULT",
+    "TW_WEB_HOST_RELATIVE",
     "TW_WEB_HOST_TIDDLER",
     "TidSummary",
     "TiddlyWebClient",

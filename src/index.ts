@@ -347,7 +347,11 @@ export { CLIP_BRIDGE_DEFAULT_PORT } from './index-config.ts'
 export type { TiddlywikiConfig } from './index-config.ts'
 
 /** Config tiddler steering TW's frontend API base (tiddlywebadaptor). */
-export { TW_WEB_HOST_TIDDLER, TW_WEB_HOST_DEFAULT } from './host/config.ts'
+// `TW_WEB_HOST_RELATIVE` 也导出（v0.36.10）：v0.36.9 把 seed 值从绝对代理路径换成
+// 文档相对基址 `./`，但 `scripts/verify-seeds-admin.mjs` 仍在拿旧的 `TW_PROXY_PATH`
+// 断言 —— 那条 e2e 从此必红（CI 的 `verify:e2e` 也就必红）。断言要能引用**同一个常量**，
+// 否则下次再改基址还得手抄一遍。
+export { TW_WEB_HOST_TIDDLER, TW_WEB_HOST_DEFAULT, TW_WEB_HOST_RELATIVE } from './host/config.ts'
 
 /*
  * `ensureTwWebHost()` used to live here and described the same contract as the
