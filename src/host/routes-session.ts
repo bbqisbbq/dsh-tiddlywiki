@@ -132,10 +132,22 @@ export interface AgentPresetsFace {
  * Structural face over the DSH `sessionPersistence` service. Only the
  * lightweight `list` (metadata headers, no log parse) is needed so the
  * agent-sessions route can attach each session's recorded `agentPreset`.
+ *
+ * ⚠️ 0.4.0 起 `list(options?: { signal?: AbortSignal })` 返回的
+ * `SessionPersistenceSnapshot` 是 `{ header: SessionHeader, … }` —— `id` 与
+ * `agentPreset` 住在 `header` 里，不在顶层。旧宿主（≤0.3.x）的列表项是扁平的
+ * `{ id, agentPreset }`。这里两种都收，路由按形状读出同一个字段（v0.36.12）。
  */
+export interface SessionPersistenceListEntry {
+  /** 0.4.x 形状：header 里带 id / agentPreset。 */
+  header?: { id?: string; agentPreset?: string } | null
+  /** 旧宿主（≤0.3.x）的扁平形状 —— 继续兼容。 */
+  id?: string
+  agentPreset?: string
+}
 export interface SessionPersistenceFace {
-  /** One header per materialized session (carries `agentPreset` when set). */
-  list(signal?: AbortSignal): Promise<Array<{ id: string; agentPreset?: string }>>
+  /** One snapshot per stored session (carries `agentPreset` when set). */
+  list(options?: { signal?: AbortSignal } | AbortSignal): Promise<SessionPersistenceListEntry[]>
 }
 
 /**

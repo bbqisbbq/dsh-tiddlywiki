@@ -6,6 +6,14 @@
 
 ## 最近版本（详细）
 
+- **v0.36.12**（2026-12-28）：**对齐 DSH 0.4.0-rc.1** —— 放宽 `engines.dsh` 到 `>=0.2.1-rc.3 <0.5.0`，并修掉一处被 0.4.0 改签名后静默失效的 `sessionPersistence.list()` 读法（「工作模式」徽章此前恒为 null）。
+- **为什么必须动 `engines.dsh`**：`dsh-app-boot` 的判定是 `semver.satisfies(运行版本, 范围, { includePrerelease: true })`。旧的 `<0.4.0` **能**放行 `0.4.0-rc.1`（所以这次桌面端升级后插件照常加载，看不出问题），但 `0.4.0` 正式版一发布就会被挡在门外 —— 宿主直接跳过 bundle、知识库入口整块消失。核对方法与 v0.36.5 一致（只读查 0.4.0-rc.1 的包与它自带的 `docs/upgrade-guide`）：
+  - **升级指南逐条过**：0.3.0-rc.1 → 0.4.0-rc.1 的几十条里没有一条点名我们的挂点（`tools.register` / `systemPrompt.section` / `commands` / `skills` / `webServer` / `documentPreviews` / `contextMenus` / 9 个客户端座位）。点得到的迁移点都不落在我们身上：`transcript-width-variables` 的两个宽度变量我们**一个都没用**（全仓 grep `--dsh-chat-content-width` 零命中，样式只用 `--dsw-*` token）；`workspace-environment` 删的是 `Workspace.path` / `status()`，我们只用 `workspaceRegistry.create(path)` 的 `.id`；`session-search-service` 把全文搜索挪去 `ctx.sessionSearch`，我们调的是 `sessionQuery.readSession` / `traceSession`（0.4.0 仍在）；`new-file-preview-removal` 动的是 `ui-sidebar-documentpreview` 的 `newFilePreview` 配置，不是我们的 `documentPreviews.register`。
+  - **逐服务核对 0.4.0-rc.1 真实契约**（`cordis_inspect` 的 Service 目录）：`tools.register` / `systemPrompt.section`（`AssembleContext.scope` 仍是 Agent —— 本次会话日志里插件注入的「本会话作用域：工作（work）」证明按会话取作用域仍工作）/ `commands.register` / `skills.register` / `webServer.register` 签名照旧；9 个客户端座位全部在宿主 161 条座位目录里（`verify-dsh-contract` 实跑 OK）；`contextMenus` 的 session 目标仍是 `{ sessionId, displayTitle }`；`documentPreviews` 仍由 `ctx.reflect.provide` 提供；`sessionController.list/create/prompt`、`agentPresets`、`permissionPresets`、`sessions` 均可用。
+  - **真机冒烟**（0.4.0-rc.1 桌面端）：侧边栏三库入口、输入框左侧库选择器、快速笔记、会话「知识库」Tab、工具返回均正常；`/status`、`/agent/modes`、`/agent/sessions`、`/session/wiki`、`/session/summary` 实测 200 且内容正确。
+- **修 `sessionPersistence.list()`（本版唯一代码缺陷）**：0.4.0 的 `SessionPersistenceSnapshot` 是 `{ header: SessionHeader, … }` —— `id` 与 `agentPreset` 搬进了 `header`，签名也从 `list(signal?)` 变成 `list(options?: { signal? })`。我们的结构面还写着扁平的 `{ id, agentPreset }` 并把 `AbortSignal` 直接当参数，`/dsh-tiddlywiki/agent/sessions` 于是对 240+ 个会话全部回 `agentPreset: null`（TW 侧「发送给 AI」选择器的工作模式徽章永远不显示，且没有报错）。现在两种形状都读（`header.id/agentPreset` 优先，旧扁平字段兜底）、两种签名都调，`scripts/selftest.mjs` 分别用 0.4 形状与旧形状各断言一次。
+- **lock 同步**：`package-lock.json` 的 `engines.dsh` 还是 v0.36.5 之前的 `<0.3.0`（`verify-lock-sync` 不查 engines，所以一直没红）—— 这次随版本 bump 一起改成 `<0.5.0`。
+
 - **v0.36.11**（2026-12-14）：**把「内置 = 兜底、自定义 = 覆盖」写成一条规则**（作者 2026-12-14 的口径）。此前这只是**顺序**（`prompt.extra` 追加在正文之后），从没有一句话说明后者是来覆盖前者的。
 - **为什么必须说出来**：两处都写成强硬祈使句时模型没有依据判覆盖 —— 内置「**淘汰只由人决定**，别自行删除」vs 某库 extra 的「过期的wiki当删除则删除」，表现是各取一半，或干脆照着前一句不敢动。新块 `### 规则优先级`：`以上是默认约定（兜底）；本段末尾若还有用户追加的约定，两者冲突时**以追加的为准**。`
 - **位置是有意义的**：它是**最后一个**治理块（`governanceBlocks()` 末尾）。排在中间会被读成"只覆盖它之前那几条"；排在 `extra` 之后则管不到自己前面的话。守门 `verify-prompt.mjs` 新增一条用例，三条断言分别钉住：声明在场 / 判据写成"以追加的为准" / 它在 `extra` **之前**且是最后一个治理块。
@@ -52,16 +60,11 @@
 - **仍然存在的风险（写在明处）**：客户端跑在宿主提供的 **React 19** 上（我们 `deps.neverBundle: ['react']`，不打包副本；组件都是函数组件，不用 `ReactDOM.render`/`defaultProps`，但**没有在 0.3.x 上做过真机 UI 冒烟**）。所以 0.3.x 第一次装上后请把知识库面板、设置页、工具卡、`.tid` 预览各点一遍。
 - **为什么不直接等宿主放宽**：`engines.dsh` 是宿主的硬门，被跳过时用户只看到一行 warning、知识库整个消失——比"可能有个别 UI 小问题"更糟。
 
-- **v0.36.4**（2026-12-13）：**只抬版本号，代码与 v0.36.3 完全一致** —— v0.36.3 被 npm 收进了**暂存区**。
-- **发生了什么**：`npm publish` 回执是 `+ dsh-tiddlywiki@0.36.3`（退出码 0），但 registry 上查不到它（`npm view` 与该版本的 tarball URL 都 404），再发同版本报 `E409 Conflict — Cannot publish over previously staged version "0.36.3"`。npm 的**暂存发布（staged publish）**：granular token 的"bypass 2FA"能力正在被收紧（2027-01 关停直发），用它 publish 只进暂存区，必须有人工 2FA 的"存在性证明"才上线；CLI 的 `+ pkg` 只代表"已受理，处理中"。
-- **为什么不原地重发**：同一个版本号在处理期间**不能**再发布（暂存的也不行），所以只能抬 patch —— 这也是本仓库第二次栽在 npm 的暂存/处理状态上（上一次是 v0.30.64）。
-- **事后修正（22:18 实测）**：0.36.3 其实**没有**被烧掉 —— registry 的 `time` 显示它 13:40 才真正可见，而 13:38 重发时还在报 E409。「版本号被烧掉」当时是**误判**：真实现象是**处理中的版本对读侧不可见、且不可重发**，等几分钟它自己会出来。所以正确做法是「先等 + 查 registry」，bump 只在确认它真的不会再出现（例如 `npm stage list` 里有挂起、或过了很久仍 404）之后才做。
-- **教训（已写进 wiki「坑与解法」）**：发版判据永远是 **registry 上 `time[version]` 存在 + tarball `HEAD` 200**，不是 CLI 回执（`+ pkg` 只代表"已受理"）；直发被暂存时，给 token 开 bypass-2FA 或改用人工 2FA 的会话即可直接发布。
-
-## 历史版本（一句话，166 条，新的在上）
+## 历史版本（一句话，167 条，新的在上）
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.36.4 | 2026-12-13 | 只抬版本号（v0.36.3 被 npm 暂存收走；事后实测只是处理延迟、版本未被烧掉；发版判据是 registry 上 tarball 可见）|
 | v0.36.3 | 2026-12-13 | 修「桌面端每次安装更新都失败」：退出收尾超出 DSH 给整棵插件树的 5s dispose 宽限 ⇒ `disposeAll()` 改并行 + 退出走有界快排干 `dispose({drain:'quick'})` + 硬截止，自限 ≤1.8s（预算常量集中在 `shutdown-budget.ts`）|
 | v0.36.2 | 2026-12-09 | 修侧边栏入口掉到侧边栏末尾（rc.5 把新建会话按钮包进 `.newSessionRow`，`nextElementSibling` 恒 null）+ 新增 `ui.sidebarEntryPosition`（top/bottom/hidden，非法值按 top）|
 | v0.36.1 | 2026-12-01 | 注入提示词的「先查再答」重写成无条件「第 0 步：先搜 wiki 再动手」（旧措辞只在提问式请求上生效，实测首调即 wiki 比例掉到 4%）|

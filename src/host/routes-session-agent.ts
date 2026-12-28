@@ -69,9 +69,23 @@ export function createAgentHandlers(deps: AgentRouteDeps): AgentRouteHandlers {
       const pers = deps.getSessionPersistence()
       if (pers !== undefined) {
         try {
-          const headers = await pers.list(AbortSignal.timeout(5_000))
+          const timeoutSignal = AbortSignal.timeout(5_000)
+          // 0.4.0 的签名是 list(options?: { signal? })，旧宿主是 list(signal?)。
+          // 先按新签名调；抛错就退回旧签名（旧宿主不会因多一层 options 报错，但
+          // 这个回退让两种形状都能跑）。
+          let headers: Awaited<ReturnType<typeof pers.list>>
+          try {
+            headers = await pers.list({ signal: timeoutSignal })
+          } catch {
+            headers = await pers.list(timeoutSignal)
+          }
           for (const h of headers) {
-            if (typeof h.agentPreset === 'string' && h.agentPreset.length > 0) presetById[h.id] = h.agentPreset
+            // 0.4.x: id / agentPreset 在 snapshot.header 里；≤0.3.x: 顶层扁平字段。
+            const id = typeof h?.header?.id === 'string' ? h.header.id : h?.id
+            const agentPreset = typeof h?.header?.agentPreset === 'string' ? h.header.agentPreset : h?.agentPreset
+            if (typeof id === 'string' && id.length > 0 && typeof agentPreset === 'string' && agentPreset.length > 0) {
+              presetById[id] = agentPreset
+            }
           }
         } catch {
           /* header list unavailable → no mode badges, picker still works */

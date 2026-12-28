@@ -957,7 +957,8 @@ try {
       list: async () => [{ id: 'default', name: '默认', description: '', trust: 'user' }],
       resolve: async () => ({ id: 'default', name: '默认' }),
     }
-    const mockSessionPersistence = { list: async () => [{ id: 'session-mock-1', agentPreset: 'default' }] }
+    // 0.4.0: SessionPersistenceSnapshot = { header: { id, agentPreset? }, … }
+    const mockSessionPersistence = { list: async () => [{ header: { id: 'session-mock-1', agentPreset: 'default' } }] }
     const disposeAgentRoutes = registerRoutes(agentMockCtx, {
       server: () => server,
       serverById: () => server,
@@ -985,6 +986,26 @@ try {
       `agent/modes carries the permission roster (${JSON.stringify(modesRes.permissions?.items?.map((x) => x.value))})`,
     )
     assert(modesRes.permissions?.defaultId === 'workspace-write', 'agent/modes reports the default permission preset')
+    const sessionsRes = await callRoute(
+      agentHandlers.get('/dsh-tiddlywiki/agent/sessions'),
+      makeReq('/dsh-tiddlywiki/agent/sessions'),
+      makeRes(),
+    )
+    assert(
+      sessionsRes.ok === true && sessionsRes.items?.[0]?.agentPreset === 'default',
+      `agent/sessions reads agentPreset from the 0.4 snapshot.header (${JSON.stringify(sessionsRes.items)})`,
+    )
+    // 旧宿主（≤0.3.x）的扁平形状仍要能读 —— 同一个字段，两种来源。
+    mockSessionPersistence.list = async () => [{ id: 'session-mock-1', agentPreset: 'legacy' }]
+    const sessionsLegacy = await callRoute(
+      agentHandlers.get('/dsh-tiddlywiki/agent/sessions'),
+      makeReq('/dsh-tiddlywiki/agent/sessions'),
+      makeRes(),
+    )
+    assert(
+      sessionsLegacy.items?.[0]?.agentPreset === 'legacy',
+      `agent/sessions also reads the legacy flat {id, agentPreset} shape (${JSON.stringify(sessionsLegacy.items)})`,
+    )
     const createCwd = join(tempRoot, 'agent-ws')
     const createRes = await callRoute(
       agentHandlers.get('/dsh-tiddlywiki/agent/create'),
